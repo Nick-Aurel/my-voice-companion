@@ -157,6 +157,12 @@ function readPersisted(value: unknown): PersistedChatState | null {
 /** Set by storage.getItem when the saved blob cannot be parsed. Read once by merge. */
 let pendingNotice: string | null = null;
 
+/**
+ * Set when merge turns a saved "streaming" message into "stopped".
+ * Rehydrate does not write storage, so hydrateChatStore saves once afterward.
+ */
+let streamsNeedSaving = false;
+
 function readLocalStorage(): Storage | null {
   if (typeof window === "undefined") return null;
   try {
@@ -245,6 +251,27 @@ function createMessage(input: NewMessage): Message {
     message.heardText = input.heardText;
   }
   return message;
+}
+
+/** A reply still marked streaming was cut off when the page closed. */
+function settleStreamingMessages(chats: Chat[]): Chat[] {
+  let changed = false;
+  const next = chats.map((chat) => {
+    if (!chat.messages.some((message) => message.status === "streaming")) {
+      return chat;
+    }
+    changed = true;
+    return {
+      ...chat,
+      messages: chat.messages.map((message) =>
+        message.status === "streaming"
+          ? { ...message, status: "stopped" }
+          : message,
+      ),
+    };
+  });
+  if (changed) streamsNeedSaving = true;
+  return changed ? next : chats;
 }
 
 function withUpdatedChat(
@@ -421,6 +448,7 @@ export const useChatStore = create<ChatState>()(
         return {
           ...currentState,
           ...persisted,
+          chats: settleStreamingMessages(persisted.chats),
           storageNotice: notice,
         };
       },
@@ -432,8 +460,14 @@ export const useChatStore = create<ChatState>()(
  * Load saved chats after the first paint.
  * Call this once from a client effect. The server render and the first
  * client render both use the empty default, so hydration matches.
+ * Any saved message still marked "streaming" becomes "stopped".
  */
 export function hydrateChatStore(): Promise<void> {
   if (typeof window === "undefined") return Promise.resolve();
-  return useChatStore.persist.rehydrate();
+  streamsNeedSaving = false;
+  return useChatStore.persist.rehydrate().then(() => {
+    if (!streamsNeedSaving) return;
+    streamsNeedSaving = false;
+    useChatStore.setState((state) => ({ chats: state.chats }));
+  });
 }

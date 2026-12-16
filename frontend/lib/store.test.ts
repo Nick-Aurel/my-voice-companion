@@ -238,4 +238,73 @@ describe("saved chats", () => {
     expect(state.settings.theme).toBe("light");
     expect(state.storageNotice).toBe(STORAGE_NOTICE);
   });
+
+  it("marks a saved streaming message stopped and writes that back", async () => {
+    const memory = installLocalStorage({
+      [CHAT_STORAGE_KEY]: JSON.stringify({
+        state: {
+          chats: [
+            {
+              id: "half",
+              title: "Half written",
+              createdAt: 10,
+              updatedAt: 20,
+              messages: [
+                {
+                  id: "user-message",
+                  role: "user",
+                  text: "Keep going",
+                  createdAt: 11,
+                  status: "sent",
+                },
+                {
+                  id: "live-message",
+                  role: "assistant",
+                  text: "Partial",
+                  createdAt: 20,
+                  status: "streaming",
+                },
+              ],
+            },
+            {
+              id: "finished",
+              title: "Finished",
+              createdAt: 1,
+              updatedAt: 4,
+              messages: [
+                {
+                  id: "done-message",
+                  role: "assistant",
+                  text: "All done",
+                  createdAt: 4,
+                  status: "done",
+                },
+              ],
+            },
+          ],
+          openChatId: "half",
+          settings: { theme: "dark" },
+        },
+        version: 0,
+      }),
+    });
+
+    await hydrateChatStore();
+
+    const state = useChatStore.getState();
+    expect(state.chats[0]?.updatedAt).toBe(20);
+    expect(state.chats[0]?.messages[0]?.status).toBe("sent");
+    expect(state.chats[0]?.messages[1]).toMatchObject({
+      id: "live-message",
+      text: "Partial",
+      status: "stopped",
+    });
+    expect(state.chats[1]?.messages[0]?.status).toBe("done");
+    expect(state.settings.theme).toBe("dark");
+
+    const saved = JSON.parse(memory.get(CHAT_STORAGE_KEY) ?? "");
+    expect(saved.state.chats[0].messages[1].status).toBe("stopped");
+    expect(saved.state.chats[0].updatedAt).toBe(20);
+    expect(saved.state.chats[1].messages[0].status).toBe("done");
+  });
 });
