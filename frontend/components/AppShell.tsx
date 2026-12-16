@@ -2,14 +2,12 @@
 
 import { useEffect, useLayoutEffect, useState } from "react";
 import { hydrateChatStore, useChatStore } from "@/lib/store";
+import { Composer } from "./Composer";
+import { Conversation } from "./Conversation";
 import { Sidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
 
-type AppShellProps = {
-  children?: React.ReactNode;
-};
-
-export function AppShell({ children }: AppShellProps) {
+export function AppShell() {
   const theme = useChatStore((state) => state.settings.theme);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [ready, setReady] = useState(false);
@@ -61,13 +59,16 @@ export function AppShell({ children }: AppShellProps) {
       <aside id="chat-sidebar" className={sidebarClass}>
         <Sidebar ready={ready} onDismiss={() => setSidebarOpen(false)} />
       </aside>
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <TopBar
           ready={ready}
           menuOpen={sidebarOpen}
           onMenu={() => setSidebarOpen((open) => !open)}
         />
-        <main className="min-h-0 flex-1">{children}</main>
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <Conversation ready={ready} />
+          <Composer ready={ready} />
+        </main>
       </div>
     </div>
   );

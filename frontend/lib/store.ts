@@ -29,6 +29,7 @@ export type ChatState = PersistedChatState & {
   selectChat: (chatId: string) => void;
   deleteChat: (chatId: string) => void;
   setDraft: (draft: string) => void;
+  setThinking: (isThinking: boolean) => void;
   /** Returns the new message id, or null if that chat does not exist. */
   addMessage: (chatId: string, message: NewMessage) => string | null;
   appendToMessage: (chatId: string, messageId: string, chunk: string) => void;
@@ -340,6 +341,10 @@ export const useChatStore = create<ChatState>()(
 
       setDraft: (draft) => {
         set({ draft });
+      },
+
+      setThinking: (isThinking) => {
+        set({ isThinking });
       },
 
       addMessage: (chatId, input) => {
