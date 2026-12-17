@@ -2,9 +2,9 @@
 
 import { useLayoutEffect, useRef } from "react";
 import type { KeyboardEvent } from "react";
-import { sendDraft } from "@/lib/sendTurn";
+import { sendDraft, stopStreaming } from "@/lib/sendTurn";
 import { useChatStore } from "@/lib/store";
-import { MicIcon, SendIcon } from "./icons";
+import { MicIcon, SendIcon, StopIcon } from "./icons";
 
 const focusRing =
   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent focus-visible:outline-solid";
@@ -18,10 +18,11 @@ type ComposerProps = {
 export function Composer({ ready }: ComposerProps) {
   const draft = useChatStore((state) => state.draft);
   const openChatId = useChatStore((state) => state.openChatId);
+  const isThinking = useChatStore((state) => state.isThinking);
   const setDraft = useChatStore((state) => state.setDraft);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const skipFocus = useRef(true);
-  const canSend = ready && draft.trim().length > 0;
+  const canSend = ready && !isThinking && draft.trim().length > 0;
 
   useLayoutEffect(() => {
     const field = fieldRef.current;
@@ -90,14 +91,25 @@ export function Composer({ ready }: ComposerProps) {
           onKeyDown={onKeyDown}
           className={`max-h-40 min-h-11 min-w-0 flex-1 resize-none rounded-2xl border border-line bg-surface px-4 py-2.5 text-base leading-relaxed text-ink outline-none placeholder:text-muted disabled:opacity-60 ${focusRing}`}
         />
-        <button
-          type="submit"
-          disabled={!canSend}
-          aria-label="Send"
-          className={`grid size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-ink hover:opacity-90 disabled:cursor-not-allowed disabled:bg-line disabled:text-muted disabled:opacity-100 ${focusRing}`}
-        >
-          <SendIcon />
-        </button>
+        {isThinking ? (
+          <button
+            type="button"
+            aria-label="Stop"
+            onClick={() => stopStreaming()}
+            className={`grid size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-ink hover:opacity-90 ${focusRing}`}
+          >
+            <StopIcon />
+          </button>
+        ) : (
+          <button
+            type="submit"
+            disabled={!canSend}
+            aria-label="Send"
+            className={`grid size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-ink hover:opacity-90 disabled:cursor-not-allowed disabled:bg-line disabled:text-muted disabled:opacity-100 ${focusRing}`}
+          >
+            <SendIcon />
+          </button>
+        )}
       </div>
     </form>
   );

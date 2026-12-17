@@ -18,6 +18,11 @@ Shipped: live on Vercel, passes tests 1–4 on phone
 Broke: (anything) 
 Next: 1.7 checkpoint, then 1.5 spike
 
+## 2026-12-17 · Step 1.8
+Shipped: Playwright e2e for Stage 1 tests 1–4; wired missing Stop button in composer; vitest excludes e2e
+Broke: baseURL 127.0.0.1 blocked by Next.js 16 allowedDevOrigins — use localhost
+Next: 1.7 checkpoint (Ask mode), finish spike 1.5.4, then Stage 2
+
 ## 2026-12-17 · Step 2.1
 Shipped: backend FastAPI skeleton with /health; Ears/Brain/Mouth interfaces + mocks; session state machine with turn IDs and cancel_turn; pytest for every 6.4 transition
 Broke: nothing
