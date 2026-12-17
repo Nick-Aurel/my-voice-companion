@@ -9,16 +9,34 @@
   #status { color: #666; margin: .8rem 0; }
   h4 { margin: 1.2rem 0 .2rem; color: #666; font-weight: 500; }
   p { margin: 0; min-height: 1.4em; }
+  label { display: block; margin: .6rem 0; color: #444; font-size: .9rem; }
+  input[type=range] { width: 100%; }
+  #meter { height: 8px; background: #eee; margin: .2rem 0 .8rem; position: relative; }
+  #meter > i { display: block; height: 100%; width: 0; background: #888; }
+  #meter > b { position: absolute; top: 0; bottom: 0; width: 2px; background: #c0392b; }
 </style>
 <button id="talk">Hold to talk</button>
 <div id="status">connecting…</div>
+<label>Threshold <span id="thVal">0.08</span> · live <span id="lvlVal">—</span>
+  <input id="th" type="range" min="0.01" max="0.40" step="0.01" value="0.08"></label>
+<div id="meter"><i id="bar"></i><b id="mark"></b></div>
+<label>Hold before cancel (ms) <span id="holdVal">250</span>
+  <input id="hold" type="range" min="50" max="800" step="10" value="250"></label>
 <h4>You said</h4><p id="you"></p>
 <h4>Reply</h4><p id="reply"></p>
 <script>
 const $ = (id) => document.getElementById(id);
-const btn = $("talk"), status = $("status");
+const btn = $("talk"), status = $("status"), bar = $("bar"), mark = $("mark"), lvlVal = $("lvlVal");
 let ws, recorder, chunks = [], stream, holding = false;
-const queue = []; let player = null;   // clips waiting + the one playing
+let ctx, analyser, samples, metering = false;  // mic stays open; level always shown once granted
+const queue = []; let player = null, watching = false, aboveSince = null, faded = false;
+
+function syncMark() { mark.style.left = (threshold() / 0.40) * 100 + "%"; }
+$("th").oninput = (e) => { $("thVal").textContent = e.target.value; syncMark(); };
+$("hold").oninput = (e) => ($("holdVal").textContent = e.target.value);
+const threshold = () => +$("th").value;
+const holdMs = () => +$("hold").value;
+syncMark();
 
 function connect() {
   ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
@@ -35,23 +53,89 @@ function connect() {
   };
 }
 
+async function ensureMic() {
+  if (analyser) { await ctx.resume(); return; }
+  stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  ctx = new AudioContext();
+  analyser = ctx.createAnalyser();
+  analyser.fftSize = 2048;
+  samples = new Uint8Array(analyser.fftSize);
+  ctx.createMediaStreamSource(stream).connect(analyser);  // listen only — no speakers loop
+  await ctx.resume();
+  if (!metering) meterLoop();
+}
+
+function micLevel() {                       // RMS of time-domain samples, ~0..1
+  analyser.getByteTimeDomainData(samples);
+  let sum = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const v = (samples[i] - 128) / 128;
+    sum += v * v;
+  }
+  return Math.sqrt(sum / samples.length);
+}
+
+function meterLoop() {                      // always paint live level next to the threshold
+  metering = true;
+  if (analyser) {
+    const lvl = micLevel();
+    lvlVal.textContent = lvl.toFixed(3);
+    bar.style.width = Math.min(100, (lvl / 0.40) * 100) + "%";
+    bar.style.background = lvl > threshold() ? "#c0392b" : "#888";
+  }
+  requestAnimationFrame(meterLoop);
+}
+
+function watch() {                          // barge-in only while a reply clip is playing
+  if (!player) { watching = false; aboveSince = null; faded = false; return; }
+  watching = true;
+  const lvl = micLevel();
+  if (lvl > threshold()) {
+    if (!faded) {
+      player.volume = 0.2;
+      faded = true;
+      console.log("fade", { level: +lvl.toFixed(3), threshold: threshold() });
+    }
+    if (aboveSince == null) aboveSince = performance.now();
+    else if (performance.now() - aboveSince >= holdMs()) {
+      console.log("cancel", { level: +lvl.toFixed(3), heldMs: holdMs() });
+      stopPlayback();
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "interrupt" }));
+      status.textContent = "interrupted — hold to talk";
+      watching = false;
+      return;
+    }
+  } else {
+    if (faded) { player.volume = 1; faded = false; }
+    aboveSince = null;
+  }
+  requestAnimationFrame(watch);
+}
+
 function playNext() {
   if (player || !queue.length) return;
   const url = URL.createObjectURL(queue.shift());
   player = new Audio(url);
+  player.volume = 1;
   player.onended = () => { URL.revokeObjectURL(url); player = null; playNext(); };
-  player.play().catch(() => { player = null; status.textContent = "Tap the button once, then try again."; });
+  player.play().then(() => { if (!watching) watch(); })
+    .catch(() => { player = null; status.textContent = "Tap the button once, then try again."; });
 }
 
-function stopPlayback() { queue.length = 0; if (player) { player.pause(); player = null; } }
+function stopPlayback() {
+  queue.length = 0;
+  if (player) { player.pause(); player = null; }
+  aboveSince = null;
+  faded = false;
+}
 
 async function start() {
   if (ws.readyState !== WebSocket.OPEN || recorder) return;
   holding = true;
   stopPlayback();
-  try { stream ??= await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  try { await ensureMic(); }
   catch { status.textContent = "I can't reach the microphone. Allow it and try again."; return; }
-  if (!holding) return;                 // released while the permission prompt was open
+  if (!holding) return;
   chunks = [];
   recorder = new MediaRecorder(stream);
   recorder.ondataavailable = (e) => chunks.push(e.data);
@@ -61,7 +145,7 @@ async function start() {
     if (blob.size < 2000) { status.textContent = "Too short. Hold a bit longer."; return; }
     $("you").textContent = ""; $("reply").textContent = "";
     status.textContent = "thinking…";
-    ws.send(blob);                      // one utterance, sent on release
+    ws.send(blob);
   };
   recorder.start();
   btn.classList.add("rec"); status.textContent = "listening…";

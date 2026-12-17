@@ -92,34 +92,70 @@ def wav_seconds(data: bytes) -> float:
         return w.getnframes() / w.getframerate()
 
 
-async def run_turn(ws: WebSocket, audio: bytes):
+async def await_or_cancel(task: asyncio.Task, cancel: asyncio.Event):
+    """Wait for task, or cancel it when the interrupt event fires. Returns result or None."""
+    waiter = asyncio.create_task(cancel.wait())
+    done, _ = await asyncio.wait({task, waiter}, return_when=asyncio.FIRST_COMPLETED)
+    if waiter in done:
+        task.cancel()
+        try:
+            await task
+        except (asyncio.CancelledError, Exception):
+            pass
+        return None
+    waiter.cancel()
+    return await task
+
+
+async def run_turn(ws: WebSocket, audio: bytes, cancel: asyncio.Event):
     t0 = time.perf_counter()  # "release" = moment the utterance reaches the server
     text = await stt(audio)
+    if cancel.is_set():
+        return
     stt_ms = ms(t0)
     await ws.send_json({"type": "transcript", "text": text})
 
     t_brain, first_token_ms, buf, first_task = time.perf_counter(), None, "", None
-    async for tok in brain(text):
-        if first_token_ms is None:
-            first_token_ms = ms(t_brain)
-        await ws.send_json({"type": "delta", "text": tok})
-        buf += tok
-        if first_task is None and (m := SENT_END.search(buf, 12)):  # >=12 chars so "Hi." / "Dr." don't count
-            first_task = asyncio.create_task(tts(buf[: m.end()].strip()))  # sentence 1 goes out NOW
-            buf = buf[m.end():]
-    if first_task is None:  # the whole answer was one sentence
+    gen = brain(text)
+    try:
+        async for tok in gen:
+            if cancel.is_set():
+                break
+            if first_token_ms is None:
+                first_token_ms = ms(t_brain)
+            await ws.send_json({"type": "delta", "text": tok})
+            buf += tok
+            if first_task is None and (m := SENT_END.search(buf, 12)):
+                first_task = asyncio.create_task(tts(buf[: m.end()].strip()))
+                buf = buf[m.end():]
+    finally:
+        await gen.aclose()  # drop the HTTP stream if we broke early
+
+    if cancel.is_set():
+        if first_task:
+            first_task.cancel()
+        return
+
+    if first_task is None:
         first_task, buf = asyncio.create_task(tts(buf.strip())), ""
     rest = buf.strip()
-    rest_task = asyncio.create_task(tts(rest)) if rest else None  # everything else: one request
+    rest_task = asyncio.create_task(tts(rest)) if rest else None
 
-    wav1, first_audio_ms = await first_task
+    result = await await_or_cancel(first_task, cancel)
+    if result is None or cancel.is_set():
+        if rest_task:
+            rest_task.cancel()
+        return
+    wav1, first_audio_ms = result
     await ws.send_bytes(wav1)
     t_sent1 = time.perf_counter()
     response_ms, gap_ms = ms(t0), 0
     if rest_task:
-        wav2, _ = await rest_task
+        result2 = await await_or_cancel(rest_task, cancel)
+        if result2 is None or cancel.is_set():
+            return
+        wav2, _ = result2
         await ws.send_bytes(wav2)
-        # silence between clips = (clip 2 sent - clip 1 sent) - clip 1 length; <=0 means no gap
         gap_ms = max(0, round((time.perf_counter() - t_sent1 - wav_seconds(wav1)) * 1000))
     await ws.send_json({"type": "done"})
 
@@ -141,13 +177,41 @@ async def index():
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
     await ws.accept()
+    incoming: asyncio.Queue = asyncio.Queue()  # bytes utterance, or None = disconnect
+    cancel = asyncio.Event()
+
+    async def recv_loop():
+        try:
+            while True:
+                msg = await ws.receive()
+                if msg["type"] == "websocket.disconnect":
+                    await incoming.put(None)
+                    return
+                if msg.get("text"):
+                    try:
+                        data = json.loads(msg["text"])
+                    except json.JSONDecodeError:
+                        continue
+                    if data.get("type") == "interrupt":
+                        cancel.set()  # run_turn watches this; also logs when it aborts
+                        print("interrupt")
+                    continue
+                if msg.get("bytes"):
+                    await incoming.put(msg["bytes"])
+        except WebSocketDisconnect:
+            await incoming.put(None)
+
+    reader = asyncio.create_task(recv_loop())
     try:
         while True:
-            audio = await ws.receive_bytes()  # one utterance per message
+            audio = await incoming.get()
+            if audio is None:
+                break
+            cancel.clear()
             try:
-                await run_turn(ws, audio)
-            except Exception as e:  # log the type only: provider errors can echo content
+                await run_turn(ws, audio, cancel)
+            except Exception as e:
                 print("turn failed:", type(e).__name__, getattr(getattr(e, "response", None), "status_code", ""))
                 await ws.send_json({"type": "error", "message": "Something went wrong. Hold the button and try again."})
-    except WebSocketDisconnect:
-        pass
+    finally:
+        reader.cancel()
