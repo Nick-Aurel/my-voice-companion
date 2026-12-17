@@ -53,3 +53,8 @@ Shipped: fade-then-confirm barge-in (duck 250 ms); interrupt cancels turn + play
 Broke: nothing
 Next: 2.7 browser voice mode
 
+## 2026-12-17 · Step 2.7
+Shipped: voice mode decision (natural/browser/text); browserVoice Web Speech + synthesis; SIMULATE_EMPTY_VOICE_POOL; Firefox typing notice
+Broke: nothing
+Next: 2.8 voice screen + settings (hand-check 2.3–2.7 when free)
+

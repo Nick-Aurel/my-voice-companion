@@ -16,6 +16,7 @@ from app.providers.mock import CANNED_SENTENCES, MOCK_SAMPLE_RATE, MockBrain
 from app.quotas import natural_voice_pool, provider_counters
 from app.ratelimit import origin_allowed, ticket_store
 from app.session import InvalidTransition, SessionState, VoiceSession
+from app.voice_mode import VoiceModeDecision, decide_voice_mode
 
 PROTOCOL_VERSION = 1
 
@@ -28,6 +29,24 @@ async def _send(ws: WebSocket, payload: dict[str, Any]) -> None:
     await ws.send_json(payload)
 
 
+async def _send_speak_text(
+    ws: WebSocket,
+    *,
+    turn_id: str,
+    sentence_id: int,
+    text: str,
+) -> None:
+    await _send(
+        ws,
+        {
+            "type": "speak_text",
+            "turnId": turn_id,
+            "sentenceId": sentence_id,
+            "text": text,
+        },
+    )
+
+
 async def _send_mouth_audio(
     ws: WebSocket,
     *,
@@ -36,6 +55,7 @@ async def _send_mouth_audio(
     text: str,
     mouth: Mouth,
     owner: bool,
+    voice_mode: str,
 ) -> int | None:
     """
     Synthesize text (may be one sentence or a batched remainder), spend quota,
@@ -43,7 +63,14 @@ async def _send_mouth_audio(
     """
     if not text.strip():
         return None
-    if not natural_voice_pool.try_consume(1, owner=owner):
+
+    if voice_mode == "browser":
+        await _send_speak_text(
+            ws, turn_id=turn_id, sentence_id=sentence_id, text=text
+        )
+        return None
+
+    if voice_mode != "natural" or not natural_voice_pool.try_consume(1, owner=owner):
         await _send(
             ws,
             {
@@ -59,14 +86,8 @@ async def _send_mouth_audio(
                 "reason": "Natural voice limit reached today.",
             },
         )
-        await _send(
-            ws,
-            {
-                "type": "speak_text",
-                "turnId": turn_id,
-                "sentenceId": sentence_id,
-                "text": text,
-            },
+        await _send_speak_text(
+            ws, turn_id=turn_id, sentence_id=sentence_id, text=text
         )
         return None
 
@@ -98,9 +119,11 @@ async def _run_client_transcript_turn(
     text: str,
     endpoint_silence_ms: int,
     stt_ms: int = 0,
+    voice_mode: str = "natural",
 ) -> None:
     """Drive mocks for one browser-ears / natural-ears turn and emit events."""
     t0 = time.perf_counter()
+    active_mode = voice_mode
 
     # Ensure we are LISTENING, then enter THINKING.
     if session.state == SessionState.IDLE:
@@ -135,7 +158,7 @@ async def _run_client_transcript_turn(
     owner = False  # OWNER_TOKEN path arrives with settings in 2.8
 
     async def _emit_mouth_batch(batch: str) -> None:
-        nonlocal sentence_id, speaking_started, first_audio_ms
+        nonlocal sentence_id, speaking_started, first_audio_ms, active_mode
         sentence_id += 1
         if not speaking_started:
             try:
@@ -157,14 +180,18 @@ async def _run_client_transcript_turn(
         if session.is_cancelled(turn_id):
             cancel_event.add(turn_id)
             return
-        await _send_mouth_audio(
+        rate = await _send_mouth_audio(
             ws,
             turn_id=turn_id,
             sentence_id=sentence_id,
             text=batch,
             mouth=mouth,
             owner=owner,
+            voice_mode=active_mode,
         )
+        if rate is None and active_mode == "natural":
+            # Mid-turn pool exhaustion: stay on browser for the rest of this turn.
+            active_mode = "browser"
 
     async for delta in brain.stream(
         system_prompt="You are a helpful voice companion.",
@@ -231,8 +258,9 @@ async def _run_audio_endpoint_turn(
     *,
     audio: bytes,
     endpoint_silence_ms: int,
+    voice_mode: str,
 ) -> None:
-    """Transcribe buffered PCM with mock ears, then run the brain turn."""
+    """Transcribe buffered PCM with ears, then run the brain turn."""
     if session.state == SessionState.IDLE:
         session.start_listening()
         await _send(ws, _state_event(session.state))
@@ -263,6 +291,7 @@ async def _run_audio_endpoint_turn(
         text=text,
         endpoint_silence_ms=endpoint_silence_ms,
         stt_ms=stt_ms,
+        voice_mode=voice_mode,
     )
 
 
@@ -284,6 +313,7 @@ async def handle_voice_socket(websocket: WebSocket, ticket: str | None) -> None:
     endpoint_silence_ms = 800
     started = False
     audio_buffer = bytearray()
+    voice_mode = "natural"
 
     try:
         while True:
@@ -293,7 +323,7 @@ async def handle_voice_socket(websocket: WebSocket, ticket: str | None) -> None:
 
             raw_bytes = message.get("bytes")
             if raw_bytes is not None:
-                if not started:
+                if not started or voice_mode != "natural":
                     continue
                 # Buffer uplink PCM only while we are listening for the user.
                 if session.state in (SessionState.IDLE, SessionState.LISTENING):
@@ -335,23 +365,34 @@ async def handle_voice_socket(websocket: WebSocket, ticket: str | None) -> None:
                 endpoint_silence_ms = int(payload.get("endpointSilenceMs") or 800)
                 started = True
                 audio_buffer.clear()
-                if natural_voice_ready() and natural_voice_pool.visitor_available(1):
-                    mode = "natural"
-                    reason = "Using natural voice."
-                elif natural_voice_pool.visitor_available(1):
-                    mode = "natural"
-                    reason = "Using the free mock voice for now."
-                else:
-                    mode = "browser"
-                    reason = "Natural voice limit reached today."
+                caps = payload.get("clientVoiceCapabilities") or {}
+                decision = decide_voice_mode(
+                    recognition=bool(caps.get("recognition")),
+                    synthesis=bool(caps.get("synthesis")),
+                    pool_available=natural_voice_pool.visitor_available(1),
+                    user_agent=websocket.headers.get("user-agent"),
+                )
+                # Mock natural voice still counts as natural when the pool has room,
+                # even without a Groq key (zero-key default).
+                if decision.mode == "natural" and not natural_voice_ready():
+                    decision = VoiceModeDecision(
+                        mode="natural",
+                        reason="Using the free mock voice for now.",
+                    )
+                voice_mode = decision.mode
                 await _send(
                     websocket,
                     {
                         "type": "voice_mode",
-                        "mode": mode,
-                        "reason": reason,
+                        "mode": decision.mode,
+                        "reason": decision.reason,
                     },
                 )
+                if decision.mode == "text":
+                    await _send(
+                        websocket,
+                        {"type": "notice", "message": decision.reason},
+                    )
                 await _send(
                     websocket,
                     {
@@ -391,11 +432,14 @@ async def handle_voice_socket(websocket: WebSocket, ticket: str | None) -> None:
                     turn_id=turn_id,
                     text=text,
                     endpoint_silence_ms=endpoint_silence_ms,
+                    voice_mode=voice_mode if voice_mode != "text" else "browser",
                 )
                 continue
 
             if msg_type == "release":
                 # End of user audio: silence endpoint or hold-to-talk release.
+                if voice_mode != "natural":
+                    continue
                 buffered = bytes(audio_buffer)
                 audio_buffer.clear()
                 await _run_audio_endpoint_turn(
@@ -403,6 +447,7 @@ async def handle_voice_socket(websocket: WebSocket, ticket: str | None) -> None:
                     session,
                     audio=buffered,
                     endpoint_silence_ms=endpoint_silence_ms,
+                    voice_mode=voice_mode,
                 )
                 continue
 
