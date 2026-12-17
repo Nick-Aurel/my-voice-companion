@@ -42,3 +42,9 @@ Next: 2.4 playback queue (hand-check 2.3 when free)
 Shipped: binary downlink frames (turn/sentence/seq header + PCM); PlaybackQueue with order, stale-drop, duck/restore, stop; mock mouth tones after each sentence
 Broke: nothing
 Next: 2.5 real Groq ears/mouth (hand-check 2.3–2.4 when free)
+
+## 2026-12-17 · Step 2.5
+Shipped: Groq Whisper/Orpheus providers (mock without key); sentence chunker with first-then-rest batching; 200-char mouth splitter; natural-voice quota pool
+Broke: nothing
+Next: 2.6 interruption and heard-only history
+

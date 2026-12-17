@@ -151,7 +151,10 @@ def test_client_transcript_mock_event_sequence(client: TestClient) -> None:
     assert audio_frames > 0
 
     sentences = [event["text"] for event in events if event["type"] == "sentence"]
-    assert sentences == list(CANNED_SENTENCES)
+    # First sentence alone, then the remainder batched (3.6.1).
+    assert sentences[0] == CANNED_SENTENCES[0]
+    assert sentences[1] == " ".join(CANNED_SENTENCES[1:])
+
 
 
 def test_audio_buffer_release_runs_mock_ears(client: TestClient) -> None:

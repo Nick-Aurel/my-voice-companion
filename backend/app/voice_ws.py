@@ -3,61 +3,83 @@
 from __future__ import annotations
 
 import json
-import re
 import time
 from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
 
 from app.audio_frames import chunk_pcm, turn_number_from_id
-from app.providers.mock import (
-    CANNED_SENTENCES,
-    MOCK_SAMPLE_RATE,
-    MockBrain,
-    MockEars,
-    MockMouth,
-)
+from app.chunker import SentenceChunker
+from app.providers.base import Mouth
+from app.providers.factory import get_ears, get_mouth, natural_voice_ready
+from app.providers.mock import CANNED_SENTENCES, MOCK_SAMPLE_RATE, MockBrain
+from app.quotas import natural_voice_pool, provider_counters
 from app.ratelimit import origin_allowed, ticket_store
 from app.session import InvalidTransition, SessionState, VoiceSession
 
 PROTOCOL_VERSION = 1
-_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
 
 def _state_event(state: SessionState) -> dict[str, str]:
     return {"type": "state_change", "state": state.value}
 
 
-def _flush_sentences(buffer: str) -> tuple[list[str], str]:
-    """Split completed sentences; return (sentences, remainder)."""
-    parts = _SENTENCE_END.split(buffer)
-    if len(parts) == 1:
-        # No terminator yet — treat trailing terminator-only buffer as complete.
-        stripped = buffer.strip()
-        if stripped and stripped[-1] in ".!?":
-            return [stripped], ""
-        return [], buffer
-    *complete, remainder = parts
-    sentences = [part.strip() for part in complete if part.strip()]
-    return sentences, remainder
-
-
 async def _send(ws: WebSocket, payload: dict[str, Any]) -> None:
     await ws.send_json(payload)
 
 
-async def _send_sentence_audio(
+async def _send_mouth_audio(
     ws: WebSocket,
     *,
     turn_id: str,
     sentence_id: int,
     text: str,
-    mouth: MockMouth,
-) -> None:
-    """Synthesize one sentence and push sequenced PCM frames."""
+    mouth: Mouth,
+    owner: bool,
+) -> int | None:
+    """
+    Synthesize text (may be one sentence or a batched remainder), spend quota,
+    and push sequenced PCM frames. Returns the clip sample rate, or None if skipped.
+    """
     if not text.strip():
-        return
+        return None
+    if not natural_voice_pool.try_consume(1, owner=owner):
+        await _send(
+            ws,
+            {
+                "type": "notice",
+                "message": "Today's natural-voice limit is used up, switching to the browser voice.",
+            },
+        )
+        await _send(
+            ws,
+            {
+                "type": "voice_mode",
+                "mode": "browser",
+                "reason": "Natural voice limit reached today.",
+            },
+        )
+        await _send(
+            ws,
+            {
+                "type": "speak_text",
+                "turnId": turn_id,
+                "sentenceId": sentence_id,
+                "text": text,
+            },
+        )
+        return None
+
+    provider_counters.bump("mouth")
     clip = await mouth.synthesize(text)
+    await _send(
+        ws,
+        {
+            "type": "audio_format",
+            "sampleRate": clip.sample_rate,
+            "encoding": clip.encoding,
+        },
+    )
     turn_number = turn_number_from_id(turn_id)
     for frame in chunk_pcm(
         clip.pcm,
@@ -65,6 +87,7 @@ async def _send_sentence_audio(
         sentence_id=sentence_id,
     ):
         await ws.send_bytes(frame)
+    return clip.sample_rate
 
 
 async def _run_client_transcript_turn(
@@ -102,15 +125,16 @@ async def _run_client_transcript_turn(
     await _send(ws, _state_event(session.state))
 
     brain = MockBrain()
-    mouth = MockMouth()
+    mouth = get_mouth()
+    chunker = SentenceChunker()
     cancel_event: set[str] = set()
-    buffer = ""
     sentence_id = 0
     first_token_ms: float | None = None
     first_audio_ms: float | None = None
     speaking_started = False
+    owner = False  # OWNER_TOKEN path arrives with settings in 2.8
 
-    async def _emit_sentence(sentence: str) -> None:
+    async def _emit_mouth_batch(batch: str) -> None:
         nonlocal sentence_id, speaking_started, first_audio_ms
         sentence_id += 1
         if not speaking_started:
@@ -127,18 +151,19 @@ async def _run_client_transcript_turn(
                 "type": "sentence",
                 "turnId": turn_id,
                 "sentenceId": sentence_id,
-                "text": sentence,
+                "text": batch,
             },
         )
         if session.is_cancelled(turn_id):
             cancel_event.add(turn_id)
             return
-        await _send_sentence_audio(
+        await _send_mouth_audio(
             ws,
             turn_id=turn_id,
             sentence_id=sentence_id,
-            text=sentence,
+            text=batch,
             mouth=mouth,
+            owner=owner,
         )
 
     async for delta in brain.stream(
@@ -156,19 +181,18 @@ async def _run_client_transcript_turn(
             ws,
             {"type": "assistant_text_delta", "turnId": turn_id, "text": delta},
         )
-        buffer += delta
-        sentences, buffer = _flush_sentences(buffer)
-        for sentence in sentences:
-            await _emit_sentence(sentence)
+        for batch in chunker.push(delta):
+            await _emit_mouth_batch(batch)
             if session.is_cancelled(turn_id):
                 break
         if session.is_cancelled(turn_id):
             break
 
-    # Flush any trailing sentence without a trailing space after punctuation.
-    trailing = buffer.strip()
-    if trailing and not session.is_cancelled(turn_id):
-        await _emit_sentence(trailing)
+    if not session.is_cancelled(turn_id):
+        for batch in chunker.finish():
+            await _emit_mouth_batch(batch)
+            if session.is_cancelled(turn_id):
+                break
 
     if session.is_cancelled(turn_id):
         return
@@ -219,8 +243,10 @@ async def _run_audio_endpoint_turn(
 
     turn_id = session.turn_id or "t_unknown"
     t_stt = time.perf_counter()
-    text = (await MockEars().transcribe(audio, sample_rate=16_000)).strip()
+    ears = get_ears()
+    text = (await ears.transcribe(audio, sample_rate=16_000)).strip()
     stt_ms = int((time.perf_counter() - t_stt) * 1000)
+    provider_counters.bump("ears")
 
     if not text:
         await _send(ws, {"type": "notice", "message": "Didn't catch that."})
@@ -309,12 +335,21 @@ async def handle_voice_socket(websocket: WebSocket, ticket: str | None) -> None:
                 endpoint_silence_ms = int(payload.get("endpointSilenceMs") or 800)
                 started = True
                 audio_buffer.clear()
+                if natural_voice_ready() and natural_voice_pool.visitor_available(1):
+                    mode = "natural"
+                    reason = "Using natural voice."
+                elif natural_voice_pool.visitor_available(1):
+                    mode = "natural"
+                    reason = "Using the free mock voice for now."
+                else:
+                    mode = "browser"
+                    reason = "Natural voice limit reached today."
                 await _send(
                     websocket,
                     {
                         "type": "voice_mode",
-                        "mode": "natural",
-                        "reason": "Using the free mock voice for now.",
+                        "mode": mode,
+                        "reason": reason,
                     },
                 )
                 await _send(
