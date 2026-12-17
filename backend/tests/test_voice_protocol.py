@@ -2,16 +2,32 @@
 
 from __future__ import annotations
 
+import json
+from typing import Any
+
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
+from starlette.testclient import WebSocketTestSession
 
+from app.audio_frames import FRAME_HEADER_SIZE
 from app.main import app
 from app.providers.mock import CANNED_SENTENCES, MOCK_TRANSCRIPT
 from app.ratelimit import IpRateLimiter, TicketStore
 
 ALLOWED = "http://localhost:3000"
 FOREIGN = "https://evil.example"
+
+
+def _recv_json(ws: WebSocketTestSession) -> dict[str, Any]:
+    """Receive the next JSON message, skipping binary audio frames."""
+    while True:
+        message = ws.receive()
+        if message.get("text") is not None:
+            return json.loads(message["text"])
+        if message.get("bytes") is not None:
+            continue
+        raise AssertionError(f"unexpected websocket message: {message!r}")
 
 
 @pytest.fixture(autouse=True)
@@ -96,7 +112,7 @@ def test_client_transcript_mock_event_sequence(client: TestClient) -> None:
                 "clientVoiceCapabilities": {"recognition": True, "synthesis": True},
             }
         )
-        start_events = [ws.receive_json(), ws.receive_json(), ws.receive_json()]
+        start_events = [_recv_json(ws), _recv_json(ws), _recv_json(ws)]
         assert start_events[0]["type"] == "voice_mode"
         assert start_events[1]["type"] == "audio_format"
         assert start_events[2] == {"type": "state_change", "state": "listening"}
@@ -110,11 +126,17 @@ def test_client_transcript_mock_event_sequence(client: TestClient) -> None:
         )
 
         events: list[dict] = []
+        audio_frames = 0
         while True:
-            event = ws.receive_json()
+            message = ws.receive()
+            if message.get("bytes") is not None:
+                assert len(message["bytes"]) > FRAME_HEADER_SIZE
+                audio_frames += 1
+                continue
+            event = json.loads(message["text"])
             events.append(event)
             if event["type"] == "metrics":
-                events.append(ws.receive_json())
+                events.append(_recv_json(ws))
                 break
 
     types = [event["type"] for event in events]
@@ -126,6 +148,7 @@ def test_client_transcript_mock_event_sequence(client: TestClient) -> None:
     assert types.index("sentence") < types.index("metrics")
     assert types[-1] == "state_change"
     assert events[-1]["state"] == "listening"
+    assert audio_frames > 0
 
     sentences = [event["text"] for event in events if event["type"] == "sentence"]
     assert sentences == list(CANNED_SENTENCES)
@@ -152,7 +175,7 @@ def test_audio_buffer_release_runs_mock_ears(client: TestClient) -> None:
             }
         )
         for _ in range(3):
-            ws.receive_json()
+            _recv_json(ws)
 
         # 20 ms of silence-ish PCM16 at 16 kHz is enough for the mock ears.
         ws.send_bytes(b"\x00\x00" * 320)
@@ -161,10 +184,10 @@ def test_audio_buffer_release_runs_mock_ears(client: TestClient) -> None:
 
         events: list[dict] = []
         while True:
-            event = ws.receive_json()
+            event = _recv_json(ws)
             events.append(event)
             if event["type"] == "metrics":
-                events.append(ws.receive_json())
+                events.append(_recv_json(ws))
                 break
 
     types = [event["type"] for event in events]
@@ -198,9 +221,9 @@ def test_release_with_empty_audio_notices(client: TestClient) -> None:
             }
         )
         for _ in range(3):
-            ws.receive_json()
+            _recv_json(ws)
         ws.send_json({"type": "release"})
-        notice = ws.receive_json()
+        notice = _recv_json(ws)
         assert notice == {"type": "notice", "message": "Didn't catch that."}
 
 

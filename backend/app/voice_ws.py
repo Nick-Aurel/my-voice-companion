@@ -9,11 +9,13 @@ from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
 
+from app.audio_frames import chunk_pcm, turn_number_from_id
 from app.providers.mock import (
     CANNED_SENTENCES,
     MOCK_SAMPLE_RATE,
     MockBrain,
     MockEars,
+    MockMouth,
 )
 from app.ratelimit import origin_allowed, ticket_store
 from app.session import InvalidTransition, SessionState, VoiceSession
@@ -42,6 +44,27 @@ def _flush_sentences(buffer: str) -> tuple[list[str], str]:
 
 async def _send(ws: WebSocket, payload: dict[str, Any]) -> None:
     await ws.send_json(payload)
+
+
+async def _send_sentence_audio(
+    ws: WebSocket,
+    *,
+    turn_id: str,
+    sentence_id: int,
+    text: str,
+    mouth: MockMouth,
+) -> None:
+    """Synthesize one sentence and push sequenced PCM frames."""
+    if not text.strip():
+        return
+    clip = await mouth.synthesize(text)
+    turn_number = turn_number_from_id(turn_id)
+    for frame in chunk_pcm(
+        clip.pcm,
+        turn_number=turn_number,
+        sentence_id=sentence_id,
+    ):
+        await ws.send_bytes(frame)
 
 
 async def _run_client_transcript_turn(
@@ -79,12 +102,44 @@ async def _run_client_transcript_turn(
     await _send(ws, _state_event(session.state))
 
     brain = MockBrain()
+    mouth = MockMouth()
     cancel_event: set[str] = set()
     buffer = ""
     sentence_id = 0
     first_token_ms: float | None = None
     first_audio_ms: float | None = None
     speaking_started = False
+
+    async def _emit_sentence(sentence: str) -> None:
+        nonlocal sentence_id, speaking_started, first_audio_ms
+        sentence_id += 1
+        if not speaking_started:
+            try:
+                session.first_audio()
+            except InvalidTransition:
+                pass
+            speaking_started = True
+            first_audio_ms = (time.perf_counter() - t0) * 1000
+            await _send(ws, _state_event(session.state))
+        await _send(
+            ws,
+            {
+                "type": "sentence",
+                "turnId": turn_id,
+                "sentenceId": sentence_id,
+                "text": sentence,
+            },
+        )
+        if session.is_cancelled(turn_id):
+            cancel_event.add(turn_id)
+            return
+        await _send_sentence_audio(
+            ws,
+            turn_id=turn_id,
+            sentence_id=sentence_id,
+            text=sentence,
+            mouth=mouth,
+        )
 
     async for delta in brain.stream(
         system_prompt="You are a helpful voice companion.",
@@ -104,46 +159,16 @@ async def _run_client_transcript_turn(
         buffer += delta
         sentences, buffer = _flush_sentences(buffer)
         for sentence in sentences:
-            sentence_id += 1
-            if not speaking_started:
-                try:
-                    session.first_audio()
-                except InvalidTransition:
-                    pass
-                speaking_started = True
-                first_audio_ms = (time.perf_counter() - t0) * 1000
-                await _send(ws, _state_event(session.state))
-            await _send(
-                ws,
-                {
-                    "type": "sentence",
-                    "turnId": turn_id,
-                    "sentenceId": sentence_id,
-                    "text": sentence,
-                },
-            )
+            await _emit_sentence(sentence)
+            if session.is_cancelled(turn_id):
+                break
+        if session.is_cancelled(turn_id):
+            break
 
     # Flush any trailing sentence without a trailing space after punctuation.
     trailing = buffer.strip()
     if trailing and not session.is_cancelled(turn_id):
-        sentence_id += 1
-        if not speaking_started:
-            try:
-                session.first_audio()
-            except InvalidTransition:
-                pass
-            speaking_started = True
-            first_audio_ms = (time.perf_counter() - t0) * 1000
-            await _send(ws, _state_event(session.state))
-        await _send(
-            ws,
-            {
-                "type": "sentence",
-                "turnId": turn_id,
-                "sentenceId": sentence_id,
-                "text": trailing,
-            },
-        )
+        await _emit_sentence(trailing)
 
     if session.is_cancelled(turn_id):
         return

@@ -4,6 +4,8 @@
  */
 
 import { createMicCapture, MIC_PERMISSION_EXPLAIN } from "./audio/capture";
+import { turnNumberFromId } from "./audio/frames";
+import { PlaybackQueue } from "./audio/playback";
 import { EndpointVad } from "./audio/vad";
 import {
   VoiceSocket,
@@ -26,6 +28,8 @@ export type VoiceTalkController = {
   startTalking: () => Promise<void>;
   /** End the turn early (also used for hold-to-talk release). */
   stopTalking: () => void;
+  /** Silence playback immediately (Stop / interrupt). */
+  stopPlayback: () => void;
   disconnect: () => void;
   readonly listening: boolean;
 };
@@ -38,6 +42,20 @@ export function createVoiceTalk(options: VoiceTalkOptions): VoiceTalkController 
     onError: (message) => options.onError?.(message),
   });
   let vad: EndpointVad | null = null;
+  let activeTurnId: string | null = null;
+  const socketRef: { current: VoiceSocket | null } = { current: null };
+
+  const playback = new PlaybackQueue({
+    onProgress: (event) => {
+      if (!activeTurnId || !socketRef.current) return;
+      socketRef.current.send({
+        type: "playback_progress",
+        turnId: activeTurnId,
+        sentenceId: event.sentenceId,
+        event: event.event,
+      });
+    },
+  });
 
   const socket = new VoiceSocket({
     backendUrl: options.backendUrl,
@@ -45,10 +63,21 @@ export function createVoiceTalk(options: VoiceTalkOptions): VoiceTalkController 
       if (event.type === "notice" || event.type === "error") {
         options.onNotice?.(event.message);
       }
+      if (event.type === "audio_format") {
+        playback.setSampleRate(event.sampleRate);
+      }
+      if (event.type === "final_transcript") {
+        activeTurnId = event.turnId;
+        playback.setActiveTurn(turnNumberFromId(event.turnId));
+      }
       options.onServerEvent?.(event);
+    },
+    onBinary: (data) => {
+      playback.pushBinary(data);
     },
     onError: (message) => options.onError?.(message),
   });
+  socketRef.current = socket;
 
   function setListening(next: boolean) {
     listening = next;
@@ -124,8 +153,17 @@ export function createVoiceTalk(options: VoiceTalkOptions): VoiceTalkController 
     }
   }
 
+  function stopPlayback(): void {
+    playback.stop();
+    if (activeTurnId) {
+      playback.cancelTurn(turnNumberFromId(activeTurnId));
+      socket.send({ type: "interrupt" });
+    }
+  }
+
   function disconnect(): void {
     capture.stop();
+    playback.stop();
     setListening(false);
     socket.disconnect();
   }
@@ -133,6 +171,7 @@ export function createVoiceTalk(options: VoiceTalkOptions): VoiceTalkController 
   return {
     startTalking,
     stopTalking,
+    stopPlayback,
     disconnect,
     get listening() {
       return listening;
