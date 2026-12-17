@@ -17,3 +17,8 @@ Next: 1.6 test + deploy to Vercel
 Shipped: live on Vercel, passes tests 1–4 on phone
 Broke: (anything) 
 Next: 1.7 checkpoint, then 1.5 spike
+
+## 2026-12-17 · Step 2.1
+Shipped: backend FastAPI skeleton with /health; Ears/Brain/Mouth interfaces + mocks; session state machine with turn IDs and cancel_turn; pytest for every 6.4 transition
+Broke: nothing
+Next: 2.2 protocol, tickets, Origin check
