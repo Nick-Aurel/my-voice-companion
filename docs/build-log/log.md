@@ -27,3 +27,8 @@ Next: 1.7 checkpoint (Ask mode), finish spike 1.5.4, then Stage 2
 Shipped: backend FastAPI skeleton with /health; Ears/Brain/Mouth interfaces + mocks; session state machine with turn IDs and cancel_turn; pytest for every 6.4 transition
 Broke: nothing
 Next: 2.2 protocol, tickets, Origin check
+
+## 2026-12-17 · Step 2.2
+Shipped: POST /api/session tickets (per-IP rate limit); WebSocket /voice with ticket + Origin checks; client_transcript → mock brain event sequence; frontend voiceSocket with backoff
+Broke: nothing
+Next: 2.3 mic capture and end-of-turn detection

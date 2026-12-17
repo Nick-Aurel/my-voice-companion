@@ -1,0 +1,141 @@
+"""Ticket, Origin, and mock event-sequence tests for step 2.2."""
+
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from app.main import app
+from app.providers.mock import CANNED_SENTENCES
+from app.ratelimit import IpRateLimiter, TicketStore
+
+ALLOWED = "http://localhost:3000"
+FOREIGN = "https://evil.example"
+
+
+@pytest.fixture(autouse=True)
+def _reset_security(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ALLOWED_ORIGINS", ALLOWED)
+    fresh_tickets = TicketStore()
+    fresh_limiter = IpRateLimiter()
+    monkeypatch.setattr("app.ratelimit.ticket_store", fresh_tickets)
+    monkeypatch.setattr("app.ratelimit.session_rate_limiter", fresh_limiter)
+    monkeypatch.setattr("app.main.ticket_store", fresh_tickets)
+    monkeypatch.setattr("app.main.session_rate_limiter", fresh_limiter)
+    monkeypatch.setattr("app.voice_ws.ticket_store", fresh_tickets)
+
+
+@pytest.fixture
+def client() -> TestClient:
+    return TestClient(app)
+
+
+def _mint_ticket(client: TestClient) -> str:
+    response = client.post("/api/session")
+    assert response.status_code == 200
+    body = response.json()
+    assert "ticket" in body
+    assert "sessionId" in body
+    return body["ticket"]
+
+
+def test_session_endpoint_returns_ticket(client: TestClient) -> None:
+    response = client.post("/api/session")
+    assert response.status_code == 200
+    body = response.json()
+    assert isinstance(body["ticket"], str) and body["ticket"]
+    assert body["expiresInMs"] > 0
+
+
+def test_voice_requires_ticket(client: TestClient) -> None:
+    with pytest.raises(WebSocketDisconnect) as exc_info:
+        with client.websocket_connect(
+            "/voice",
+            headers={"Origin": ALLOWED},
+        ):
+            pass
+    assert exc_info.value.code == 1008
+
+
+def test_voice_refuses_foreign_origin(client: TestClient) -> None:
+    ticket = _mint_ticket(client)
+    with pytest.raises(WebSocketDisconnect) as exc_info:
+        with client.websocket_connect(
+            f"/voice?ticket={ticket}",
+            headers={"Origin": FOREIGN},
+        ):
+            pass
+    assert exc_info.value.code == 1008
+
+
+def test_voice_refuses_missing_origin(client: TestClient) -> None:
+    ticket = _mint_ticket(client)
+    with pytest.raises(WebSocketDisconnect) as exc_info:
+        with client.websocket_connect(f"/voice?ticket={ticket}"):
+            pass
+    assert exc_info.value.code == 1008
+
+
+def test_client_transcript_mock_event_sequence(client: TestClient) -> None:
+    ticket = _mint_ticket(client)
+    with client.websocket_connect(
+        f"/voice?ticket={ticket}",
+        headers={"Origin": ALLOWED},
+    ) as ws:
+        ws.send_json(
+            {
+                "type": "start_session",
+                "protocolVersion": 1,
+                "ticket": ticket,
+                "answerMode": "voice+text",
+                "voiceId": "default",
+                "speakingSpeed": 1.0,
+                "endpointSilenceMs": 800,
+                "holdToTalk": False,
+                "clientVoiceCapabilities": {"recognition": True, "synthesis": True},
+            }
+        )
+        start_events = [ws.receive_json(), ws.receive_json(), ws.receive_json()]
+        assert start_events[0]["type"] == "voice_mode"
+        assert start_events[1]["type"] == "audio_format"
+        assert start_events[2] == {"type": "state_change", "state": "listening"}
+
+        ws.send_json(
+            {
+                "type": "client_transcript",
+                "turnId": "t_test",
+                "text": "How does this work?",
+            }
+        )
+
+        events: list[dict] = []
+        while True:
+            event = ws.receive_json()
+            events.append(event)
+            if event["type"] == "metrics":
+                events.append(ws.receive_json())
+                break
+
+    types = [event["type"] for event in events]
+    assert types[0] == "state_change"
+    assert events[0]["state"] == "thinking"
+    assert "assistant_text_delta" in types
+    assert "sentence" in types
+    assert "metrics" in types
+    assert types.index("sentence") < types.index("metrics")
+    assert types[-1] == "state_change"
+    assert events[-1]["state"] == "listening"
+
+    sentences = [event["text"] for event in events if event["type"] == "sentence"]
+    assert sentences == list(CANNED_SENTENCES)
+
+
+def test_session_rate_limit(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    tight = IpRateLimiter(limit=2, window_sec=60)
+    monkeypatch.setattr("app.main.session_rate_limiter", tight)
+    assert client.post("/api/session").status_code == 200
+    assert client.post("/api/session").status_code == 200
+    limited = client.post("/api/session")
+    assert limited.status_code == 429
+    assert limited.json()["retryable"] is True
