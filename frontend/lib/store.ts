@@ -52,6 +52,7 @@ export type ChatState = PersistedChatState & {
     chatId: string,
     messageId: string,
     status: MessageStatus,
+    extras?: { heardText?: string },
   ) => void;
   setTitle: (chatId: string, title: string) => void;
   setTheme: (theme: Theme) => void;
@@ -418,7 +419,7 @@ export const useChatStore = create<ChatState>()(
         }));
       },
 
-      setMessageStatus: (chatId, messageId, status) => {
+      setMessageStatus: (chatId, messageId, status, extras) => {
         const current = get().chats.find((chat) => chat.id === chatId);
         if (!current?.messages.some((message) => message.id === messageId)) {
           return;
@@ -432,7 +433,13 @@ export const useChatStore = create<ChatState>()(
                   updatedAt,
                   messages: chat.messages.map((message) =>
                     message.id === messageId
-                      ? { ...message, status }
+                      ? {
+                          ...message,
+                          status,
+                          ...(extras?.heardText !== undefined
+                            ? { heardText: extras.heardText }
+                            : {}),
+                        }
                       : message,
                   ),
                 }

@@ -3,6 +3,7 @@
  * show up like typed ones (user transcript + streaming assistant text).
  */
 
+import { HeardTextTracker } from "./heardText";
 import { titleFromFirstMessage } from "./sendTurn";
 import { useChatStore } from "./store";
 import type { ServerToClientMessage } from "./voiceSocket";
@@ -11,6 +12,7 @@ type ActiveVoiceUi = {
   chatId: string;
   turnId: string;
   assistantId: string | null;
+  heard: HeardTextTracker;
 };
 
 let active: ActiveVoiceUi | null = null;
@@ -43,7 +45,12 @@ export function applyVoiceEvent(event: ServerToClientMessage): void {
       if (title) store.setTitle(chatId, title);
     }
     store.setThinking(true);
-    active = { chatId, turnId: event.turnId, assistantId: null };
+    active = {
+      chatId,
+      turnId: event.turnId,
+      assistantId: null,
+      heard: new HeardTextTracker(),
+    };
     return;
   }
 
@@ -51,7 +58,8 @@ export function applyVoiceEvent(event: ServerToClientMessage): void {
   if (
     (event.type === "assistant_text_delta" ||
       event.type === "sentence" ||
-      event.type === "metrics") &&
+      event.type === "metrics" ||
+      event.type === "speak_text") &&
     "turnId" in event &&
     event.turnId !== active.turnId
   ) {
@@ -72,6 +80,11 @@ export function applyVoiceEvent(event: ServerToClientMessage): void {
     return;
   }
 
+  if (event.type === "sentence") {
+    active.heard.noteSentence(event.sentenceId, event.text);
+    return;
+  }
+
   if (event.type === "metrics") {
     const store = useChatStore.getState();
     if (active.assistantId) {
@@ -82,6 +95,29 @@ export function applyVoiceEvent(event: ServerToClientMessage): void {
     }
     active = null;
   }
+}
+
+/** Record that a sentence started playing (from playback_progress). */
+export function noteSentenceStarted(sentenceId: number): void {
+  active?.heard.noteStarted(sentenceId);
+}
+
+/** Mark the open assistant reply interrupted with heard-only text. */
+export function markVoiceInterrupted(): string {
+  if (!active?.assistantId) {
+    active = null;
+    return "";
+  }
+  const heardText = active.heard.heardText();
+  const store = useChatStore.getState();
+  store.setMessageStatus(active.chatId, active.assistantId, "interrupted", {
+    heardText,
+  });
+  if (store.openChatId === active.chatId) {
+    store.setThinking(false);
+  }
+  active = null;
+  return heardText;
 }
 
 export function resetVoiceTurnUi(): void {

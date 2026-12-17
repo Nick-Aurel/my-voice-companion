@@ -4,7 +4,12 @@ import { useEffect, useRef, useState } from "react";
 import { MIC_PERMISSION_EXPLAIN } from "@/lib/audio/capture";
 import { useChatStore } from "@/lib/store";
 import { createVoiceTalk } from "@/lib/voiceTalk";
-import { applyVoiceEvent, resetVoiceTurnUi } from "@/lib/voiceTurnUi";
+import {
+  applyVoiceEvent,
+  markVoiceInterrupted,
+  noteSentenceStarted,
+  resetVoiceTurnUi,
+} from "@/lib/voiceTurnUi";
 import { MicIcon } from "./icons";
 
 const focusRing =
@@ -40,6 +45,10 @@ export function TalkControls({ ready }: TalkControlsProps) {
       onNotice: setNotice,
       onError: setNotice,
       onServerEvent: applyVoiceEvent,
+      onSentenceStarted: noteSentenceStarted,
+      onInterrupted: () => {
+        markVoiceInterrupted();
+      },
     });
     talkRef.current = controller;
     return () => {

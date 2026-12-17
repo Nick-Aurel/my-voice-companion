@@ -48,3 +48,8 @@ Shipped: Groq Whisper/Orpheus providers (mock without key); sentence chunker wit
 Broke: nothing
 Next: 2.6 interruption and heard-only history
 
+## 2026-12-17 · Step 2.6
+Shipped: fade-then-confirm barge-in (duck 250 ms); interrupt cancels turn + playback; heardText from started sentences; Interrupted label in chat
+Broke: nothing
+Next: 2.7 browser voice mode
+

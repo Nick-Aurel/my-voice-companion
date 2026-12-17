@@ -1,8 +1,9 @@
 /**
- * Temporary natural-voice talk loop for step 2.3:
- * connect → capture PCM → VAD endpoint → release → mock ears on the server.
+ * Natural-voice talk loop: capture → VAD → release → playback,
+ * with fade-then-confirm barge-in while speaking.
  */
 
+import { BargeInDetector } from "./audio/bargeIn";
 import { createMicCapture, MIC_PERMISSION_EXPLAIN } from "./audio/capture";
 import { turnNumberFromId } from "./audio/frames";
 import { PlaybackQueue } from "./audio/playback";
@@ -21,14 +22,13 @@ export type VoiceTalkOptions = {
   onError?: (message: string) => void;
   onListeningChange?: (listening: boolean) => void;
   onServerEvent?: (event: ServerToClientMessage) => void;
+  onSentenceStarted?: (sentenceId: number) => void;
+  onInterrupted?: () => void;
 };
 
 export type VoiceTalkController = {
-  /** Start (or continue) a listen turn. */
   startTalking: () => Promise<void>;
-  /** End the turn early (also used for hold-to-talk release). */
   stopTalking: () => void;
-  /** Silence playback immediately (Stop / interrupt). */
   stopPlayback: () => void;
   disconnect: () => void;
   readonly listening: boolean;
@@ -41,12 +41,20 @@ export function createVoiceTalk(options: VoiceTalkOptions): VoiceTalkController 
     onChunk: () => {},
     onError: (message) => options.onError?.(message),
   });
+  let bargeCapture = createMicCapture({
+    onChunk: () => {},
+    onError: (message) => options.onError?.(message),
+  });
   let vad: EndpointVad | null = null;
+  let bargeIn: BargeInDetector | null = null;
   let activeTurnId: string | null = null;
   const socketRef: { current: VoiceSocket | null } = { current: null };
 
   const playback = new PlaybackQueue({
     onProgress: (event) => {
+      if (event.event === "started") {
+        options.onSentenceStarted?.(event.sentenceId);
+      }
       if (!activeTurnId || !socketRef.current) return;
       socketRef.current.send({
         type: "playback_progress",
@@ -56,6 +64,16 @@ export function createVoiceTalk(options: VoiceTalkOptions): VoiceTalkController 
       });
     },
   });
+
+  function confirmInterrupt() {
+    playback.stop();
+    if (activeTurnId) {
+      playback.cancelTurn(turnNumberFromId(activeTurnId));
+      socket.send({ type: "interrupt" });
+    }
+    stopBargeIn();
+    options.onInterrupted?.();
+  }
 
   const socket = new VoiceSocket({
     backendUrl: options.backendUrl,
@@ -69,6 +87,13 @@ export function createVoiceTalk(options: VoiceTalkOptions): VoiceTalkController 
       if (event.type === "final_transcript") {
         activeTurnId = event.turnId;
         playback.setActiveTurn(turnNumberFromId(event.turnId));
+      }
+      if (event.type === "state_change") {
+        if (event.state === "speaking" || event.state === "ducked") {
+          void startBargeIn();
+        } else {
+          stopBargeIn();
+        }
       }
       options.onServerEvent?.(event);
     },
@@ -107,6 +132,34 @@ export function createVoiceTalk(options: VoiceTalkOptions): VoiceTalkController 
     ending = false;
   }
 
+  async function startBargeIn(): Promise<void> {
+    if (bargeIn || listening) return;
+    bargeIn = new BargeInDetector({
+      onDuck: () => playback.duck(),
+      onRestore: () => playback.restore(),
+      onConfirm: () => confirmInterrupt(),
+    });
+    bargeIn.start();
+    bargeCapture = createMicCapture({
+      onChunk: (_pcm, level) => {
+        options.onLevel?.(level);
+        bargeIn?.pushLevel(level);
+      },
+      onError: (message) => options.onError?.(message),
+    });
+    try {
+      await bargeCapture.start();
+    } catch {
+      stopBargeIn();
+    }
+  }
+
+  function stopBargeIn(): void {
+    bargeIn?.stop();
+    bargeIn = null;
+    bargeCapture.stop();
+  }
+
   async function startTalking(): Promise<void> {
     if (listening) {
       if (options.holdToTalk) return;
@@ -114,9 +167,8 @@ export function createVoiceTalk(options: VoiceTalkOptions): VoiceTalkController 
       return;
     }
 
-    // One-sentence mic explanation before the browser prompt.
     void MIC_PERMISSION_EXPLAIN;
-
+    stopBargeIn();
     await ensureSession();
 
     vad = new EndpointVad({
@@ -148,21 +200,17 @@ export function createVoiceTalk(options: VoiceTalkOptions): VoiceTalkController 
     if (!listening) return;
     vad?.release();
     if (listening) {
-      // release() should have called onEndpoint; belt-and-suspenders:
       endUtterance();
     }
   }
 
   function stopPlayback(): void {
-    playback.stop();
-    if (activeTurnId) {
-      playback.cancelTurn(turnNumberFromId(activeTurnId));
-      socket.send({ type: "interrupt" });
-    }
+    confirmInterrupt();
   }
 
   function disconnect(): void {
     capture.stop();
+    stopBargeIn();
     playback.stop();
     setListening(false);
     socket.disconnect();

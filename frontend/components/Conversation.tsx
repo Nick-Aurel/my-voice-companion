@@ -106,11 +106,18 @@ function MessageBubble({ message }: { message: Message }) {
       >
         <span className="sr-only">{isUser ? "You" : "Companion"}</span>
         <p className="whitespace-pre-wrap break-normal text-left text-[15px] leading-relaxed">
-          {message.text}
+          {message.status === "interrupted" && message.heardText
+            ? message.heardText
+            : message.text}
         </p>
         {message.status === "stopped" ? (
           <p className={`mt-1 text-xs ${isUser ? "text-accent-ink/80" : "text-muted"}`}>
             Stopped
+          </p>
+        ) : null}
+        {message.status === "interrupted" ? (
+          <p className={`mt-1 text-xs ${isUser ? "text-accent-ink/80" : "text-muted"}`}>
+            Interrupted
           </p>
         ) : null}
       </div>
