@@ -33,7 +33,14 @@ export type Chat = {
 
 export type Theme = "light" | "dark";
 
+/** Pause length before end-of-turn: Short 500 / Normal 800 / Long 1200. */
+export type EndpointSilenceMs = 500 | 800 | 1200;
+
 export type Settings = {
   theme: Theme;
-  // Stage 2 adds answerMode, voiceId, speakingSpeed, endpointSilenceMs, holdToTalk.
+  /** Silence before the turn ends (ms). Default 800. */
+  endpointSilenceMs: EndpointSilenceMs;
+  /** When true, the turn ends on button release instead of silence. */
+  holdToTalk: boolean;
+  // Stage 2 later: answerMode, voiceId, speakingSpeed.
 };

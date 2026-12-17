@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from app.main import app
-from app.providers.mock import CANNED_SENTENCES
+from app.providers.mock import CANNED_SENTENCES, MOCK_TRANSCRIPT
 from app.ratelimit import IpRateLimiter, TicketStore
 
 ALLOWED = "http://localhost:3000"
@@ -129,6 +129,79 @@ def test_client_transcript_mock_event_sequence(client: TestClient) -> None:
 
     sentences = [event["text"] for event in events if event["type"] == "sentence"]
     assert sentences == list(CANNED_SENTENCES)
+
+
+def test_audio_buffer_release_runs_mock_ears(client: TestClient) -> None:
+    """Binary PCM chunks + release → final_transcript + mock brain sequence."""
+    ticket = _mint_ticket(client)
+    with client.websocket_connect(
+        f"/voice?ticket={ticket}",
+        headers={"Origin": ALLOWED},
+    ) as ws:
+        ws.send_json(
+            {
+                "type": "start_session",
+                "protocolVersion": 1,
+                "ticket": ticket,
+                "answerMode": "voice+text",
+                "voiceId": "default",
+                "speakingSpeed": 1.0,
+                "endpointSilenceMs": 800,
+                "holdToTalk": False,
+                "clientVoiceCapabilities": {"recognition": False, "synthesis": False},
+            }
+        )
+        for _ in range(3):
+            ws.receive_json()
+
+        # 20 ms of silence-ish PCM16 at 16 kHz is enough for the mock ears.
+        ws.send_bytes(b"\x00\x00" * 320)
+        ws.send_bytes(b"\x01\x00" * 320)
+        ws.send_json({"type": "release"})
+
+        events: list[dict] = []
+        while True:
+            event = ws.receive_json()
+            events.append(event)
+            if event["type"] == "metrics":
+                events.append(ws.receive_json())
+                break
+
+    types = [event["type"] for event in events]
+    assert "final_transcript" in types
+    final = next(event for event in events if event["type"] == "final_transcript")
+    assert final["text"] == MOCK_TRANSCRIPT
+    assert "assistant_text_delta" in types
+    assert "sentence" in types
+    assert "metrics" in types
+    metrics = next(event for event in events if event["type"] == "metrics")
+    assert metrics["endpointMs"] == 800
+
+
+def test_release_with_empty_audio_notices(client: TestClient) -> None:
+    ticket = _mint_ticket(client)
+    with client.websocket_connect(
+        f"/voice?ticket={ticket}",
+        headers={"Origin": ALLOWED},
+    ) as ws:
+        ws.send_json(
+            {
+                "type": "start_session",
+                "protocolVersion": 1,
+                "ticket": ticket,
+                "answerMode": "voice+text",
+                "voiceId": "default",
+                "speakingSpeed": 1.0,
+                "endpointSilenceMs": 800,
+                "holdToTalk": False,
+                "clientVoiceCapabilities": {"recognition": False, "synthesis": False},
+            }
+        )
+        for _ in range(3):
+            ws.receive_json()
+        ws.send_json({"type": "release"})
+        notice = ws.receive_json()
+        assert notice == {"type": "notice", "message": "Didn't catch that."}
 
 
 def test_session_rate_limit(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

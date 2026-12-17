@@ -4,7 +4,8 @@ import { useLayoutEffect, useRef } from "react";
 import type { KeyboardEvent } from "react";
 import { sendDraft, stopStreaming } from "@/lib/sendTurn";
 import { useChatStore } from "@/lib/store";
-import { MicIcon, SendIcon, StopIcon } from "./icons";
+import { SendIcon, StopIcon } from "./icons";
+import { TalkControls } from "./TalkControls";
 
 const focusRing =
   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent focus-visible:outline-solid";
@@ -66,16 +67,7 @@ export function Composer({ ready }: ComposerProps) {
       }}
     >
       <div className="mx-auto flex w-full max-w-2xl items-end gap-2">
-        <span title="Voice is arriving soon" className="inline-flex cursor-not-allowed">
-          <button
-            type="button"
-            disabled
-            aria-label="Voice is arriving soon"
-            className="pointer-events-none grid size-11 place-items-center rounded-lg text-muted"
-          >
-            <MicIcon />
-          </button>
-        </span>
+        <TalkControls ready={ready} />
         <label htmlFor="composer-input" className="sr-only">
           Message
         </label>

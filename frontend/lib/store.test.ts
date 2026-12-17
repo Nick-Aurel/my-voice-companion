@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CHAT_STORAGE_KEY,
+  DEFAULT_SETTINGS,
   STORAGE_NOTICE,
   hydrateChatStore,
   useChatStore,
@@ -12,7 +13,7 @@ function resetStore() {
     openChatId: null,
     draft: "",
     isThinking: false,
-    settings: { theme: "light" },
+    settings: { ...DEFAULT_SETTINGS },
     storageNotice: null,
   });
 }
@@ -215,7 +216,7 @@ describe("saved chats", () => {
     const state = useChatStore.getState();
     expect(state.chats).toEqual([]);
     expect(state.openChatId).toBeNull();
-    expect(state.settings).toEqual({ theme: "light" });
+    expect(state.settings).toEqual(DEFAULT_SETTINGS);
     expect(state.storageNotice).toBe(STORAGE_NOTICE);
 
     const saved = JSON.parse(memory.get(CHAT_STORAGE_KEY) ?? "");

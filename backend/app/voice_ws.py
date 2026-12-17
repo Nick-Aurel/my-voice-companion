@@ -9,7 +9,12 @@ from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
 
-from app.providers.mock import CANNED_SENTENCES, MOCK_SAMPLE_RATE, MockBrain
+from app.providers.mock import (
+    CANNED_SENTENCES,
+    MOCK_SAMPLE_RATE,
+    MockBrain,
+    MockEars,
+)
 from app.ratelimit import origin_allowed, ticket_store
 from app.session import InvalidTransition, SessionState, VoiceSession
 
@@ -46,8 +51,9 @@ async def _run_client_transcript_turn(
     turn_id: str,
     text: str,
     endpoint_silence_ms: int,
+    stt_ms: int = 0,
 ) -> None:
-    """Drive mocks for one browser-ears turn and emit the protocol events."""
+    """Drive mocks for one browser-ears / natural-ears turn and emit events."""
     t0 = time.perf_counter()
 
     # Ensure we are LISTENING, then enter THINKING.
@@ -149,7 +155,7 @@ async def _run_client_transcript_turn(
             "type": "metrics",
             "turnId": turn_id,
             "endpointMs": endpoint_silence_ms,
-            "sttMs": 0,
+            "sttMs": stt_ms,
             "firstTokenMs": int(first_token_ms or 0),
             "firstAudioMs": int(first_audio_ms or 0),
             "responseMs": int(response_ms),
@@ -170,8 +176,47 @@ async def _run_client_transcript_turn(
         await _send(ws, _state_event(session.state))
 
 
+async def _run_audio_endpoint_turn(
+    ws: WebSocket,
+    session: VoiceSession,
+    *,
+    audio: bytes,
+    endpoint_silence_ms: int,
+) -> None:
+    """Transcribe buffered PCM with mock ears, then run the brain turn."""
+    if session.state == SessionState.IDLE:
+        session.start_listening()
+        await _send(ws, _state_event(session.state))
+
+    if not audio:
+        await _send(ws, {"type": "notice", "message": "Didn't catch that."})
+        return
+
+    turn_id = session.turn_id or "t_unknown"
+    t_stt = time.perf_counter()
+    text = (await MockEars().transcribe(audio, sample_rate=16_000)).strip()
+    stt_ms = int((time.perf_counter() - t_stt) * 1000)
+
+    if not text:
+        await _send(ws, {"type": "notice", "message": "Didn't catch that."})
+        return
+
+    await _send(
+        ws,
+        {"type": "final_transcript", "turnId": turn_id, "text": text},
+    )
+    await _run_client_transcript_turn(
+        ws,
+        session,
+        turn_id=turn_id,
+        text=text,
+        endpoint_silence_ms=endpoint_silence_ms,
+        stt_ms=stt_ms,
+    )
+
+
 async def handle_voice_socket(websocket: WebSocket, ticket: str | None) -> None:
-    """Accept or refuse the handshake, then process JSON protocol messages."""
+    """Accept or refuse the handshake, then process JSON and binary audio."""
     origin = websocket.headers.get("origin")
     if not origin_allowed(origin):
         await websocket.close(code=1008)
@@ -187,26 +232,46 @@ async def handle_voice_socket(websocket: WebSocket, ticket: str | None) -> None:
     session = VoiceSession()
     endpoint_silence_ms = 800
     started = False
+    audio_buffer = bytearray()
 
     try:
         while True:
-            raw = await websocket.receive_text()
+            message = await websocket.receive()
+            if message["type"] == "websocket.disconnect":
+                return
+
+            raw_bytes = message.get("bytes")
+            if raw_bytes is not None:
+                if not started:
+                    continue
+                # Buffer uplink PCM only while we are listening for the user.
+                if session.state in (SessionState.IDLE, SessionState.LISTENING):
+                    if session.state == SessionState.IDLE:
+                        session.start_listening()
+                        await _send(websocket, _state_event(session.state))
+                    audio_buffer.extend(raw_bytes)
+                continue
+
+            raw_text = message.get("text")
+            if raw_text is None:
+                continue
+
             try:
-                message = json.loads(raw)
+                payload = json.loads(raw_text)
             except json.JSONDecodeError:
                 await _send(
-                    ws=websocket,
-                    payload={
+                    websocket,
+                    {
                         "type": "error",
                         "message": "That message was not valid. Tap to try again.",
                     },
                 )
                 continue
 
-            msg_type = message.get("type")
+            msg_type = payload.get("type")
 
             if msg_type == "start_session":
-                if message.get("protocolVersion") != PROTOCOL_VERSION:
+                if payload.get("protocolVersion") != PROTOCOL_VERSION:
                     await _send(
                         websocket,
                         {
@@ -216,8 +281,9 @@ async def handle_voice_socket(websocket: WebSocket, ticket: str | None) -> None:
                     )
                     await websocket.close(code=1008)
                     return
-                endpoint_silence_ms = int(message.get("endpointSilenceMs") or 800)
+                endpoint_silence_ms = int(payload.get("endpointSilenceMs") or 800)
                 started = True
+                audio_buffer.clear()
                 await _send(
                     websocket,
                     {
@@ -250,14 +316,15 @@ async def handle_voice_socket(websocket: WebSocket, ticket: str | None) -> None:
                 continue
 
             if msg_type == "client_transcript":
-                turn_id = str(message.get("turnId") or session.turn_id or "t_unknown")
-                text = str(message.get("text") or "").strip()
+                turn_id = str(payload.get("turnId") or session.turn_id or "t_unknown")
+                text = str(payload.get("text") or "").strip()
                 if not text:
                     await _send(
                         websocket,
                         {"type": "notice", "message": "Didn't catch that."},
                     )
                     continue
+                audio_buffer.clear()
                 await _run_client_transcript_turn(
                     websocket,
                     session,
@@ -267,7 +334,20 @@ async def handle_voice_socket(websocket: WebSocket, ticket: str | None) -> None:
                 )
                 continue
 
+            if msg_type == "release":
+                # End of user audio: silence endpoint or hold-to-talk release.
+                buffered = bytes(audio_buffer)
+                audio_buffer.clear()
+                await _run_audio_endpoint_turn(
+                    websocket,
+                    session,
+                    audio=buffered,
+                    endpoint_silence_ms=endpoint_silence_ms,
+                )
+                continue
+
             if msg_type == "interrupt":
+                audio_buffer.clear()
                 if session.turn_id:
                     session.cancel_turn(session.turn_id)
                 if session.state == SessionState.THINKING:
@@ -278,10 +358,6 @@ async def handle_voice_socket(websocket: WebSocket, ticket: str | None) -> None:
                 elif session.state == SessionState.DUCKED:
                     session.confirm_interrupt()
                 await _send(websocket, _state_event(session.state))
-                continue
-
-            if msg_type == "release":
-                # Hold-to-talk end; mic path arrives in 2.3. No-op for now.
                 continue
 
             if msg_type == "playback_progress":

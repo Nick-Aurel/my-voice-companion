@@ -1,11 +1,26 @@
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
-import type { Chat, Message, MessageStatus, Settings, Theme } from "./types";
+import type {
+  Chat,
+  EndpointSilenceMs,
+  Message,
+  MessageStatus,
+  Settings,
+  Theme,
+} from "./types";
 
 export const CHAT_STORAGE_KEY = "mvc-v1";
 
 export const STORAGE_NOTICE =
   "Saved chats couldn't be read, so this is a fresh start.";
+
+export const DEFAULT_SETTINGS: Settings = {
+  theme: "light",
+  endpointSilenceMs: 800,
+  holdToTalk: false,
+};
+
+const ENDPOINT_OPTIONS: readonly EndpointSilenceMs[] = [500, 800, 1200];
 
 export type NewMessage = {
   role: Message["role"];
@@ -40,6 +55,8 @@ export type ChatState = PersistedChatState & {
   ) => void;
   setTitle: (chatId: string, title: string) => void;
   setTheme: (theme: Theme) => void;
+  setEndpointSilenceMs: (ms: EndpointSilenceMs) => void;
+  setHoldToTalk: (holdToTalk: boolean) => void;
 };
 
 const MESSAGE_STATUSES: readonly MessageStatus[] = [
@@ -54,7 +71,26 @@ function emptyPersisted(): PersistedChatState {
   return {
     chats: [],
     openChatId: null,
-    settings: { theme: "light" },
+    settings: { ...DEFAULT_SETTINGS },
+  };
+}
+
+function readSettings(value: unknown): Settings | null {
+  if (!isRecord(value)) return null;
+  if (value.theme !== "light" && value.theme !== "dark") return null;
+
+  let endpointSilenceMs: EndpointSilenceMs = DEFAULT_SETTINGS.endpointSilenceMs;
+  if (
+    typeof value.endpointSilenceMs === "number" &&
+    ENDPOINT_OPTIONS.includes(value.endpointSilenceMs as EndpointSilenceMs)
+  ) {
+    endpointSilenceMs = value.endpointSilenceMs as EndpointSilenceMs;
+  }
+
+  return {
+    theme: value.theme,
+    endpointSilenceMs,
+    holdToTalk: value.holdToTalk === true,
   };
 }
 
@@ -135,10 +171,8 @@ function readPersisted(value: unknown): PersistedChatState | null {
   if (value.openChatId !== null && typeof value.openChatId !== "string") {
     return null;
   }
-  if (!isRecord(value.settings)) return null;
-  if (value.settings.theme !== "light" && value.settings.theme !== "dark") {
-    return null;
-  }
+  const settings = readSettings(value.settings);
+  if (!settings) return null;
 
   let openChatId = value.openChatId;
   if (
@@ -151,7 +185,7 @@ function readPersisted(value: unknown): PersistedChatState | null {
   return {
     chats,
     openChatId,
-    settings: { theme: value.settings.theme },
+    settings,
   };
 }
 
@@ -296,7 +330,7 @@ export const useChatStore = create<ChatState>()(
       openChatId: null,
       draft: "",
       isThinking: false,
-      settings: { theme: "light" },
+      settings: { ...DEFAULT_SETTINGS },
       storageNotice: null,
 
       newChat: () => {
@@ -421,6 +455,14 @@ export const useChatStore = create<ChatState>()(
 
       setTheme: (theme) => {
         set((state) => ({ settings: { ...state.settings, theme } }));
+      },
+
+      setEndpointSilenceMs: (endpointSilenceMs) => {
+        set((state) => ({ settings: { ...state.settings, endpointSilenceMs } }));
+      },
+
+      setHoldToTalk: (holdToTalk) => {
+        set((state) => ({ settings: { ...state.settings, holdToTalk } }));
       },
     }),
     {

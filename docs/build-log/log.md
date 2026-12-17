@@ -32,3 +32,8 @@ Next: 2.2 protocol, tickets, Origin check
 Shipped: POST /api/session tickets (per-IP rate limit); WebSocket /voice with ticket + Origin checks; client_transcript → mock brain event sequence; frontend voiceSocket with backoff
 Broke: nothing
 Next: 2.3 mic capture and end-of-turn detection
+
+## 2026-12-17 · Step 2.3
+Shipped: mic capture (16 kHz PCM16 worklet) + silence VAD; talk button + level meter; backend buffers audio and runs mock ears on release; settings endpointSilenceMs/holdToTalk
+Broke: nothing
+Next: 2.4 playback queue (hand-check 2.3 when free)
