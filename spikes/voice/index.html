@@ -1,0 +1,80 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Voice spike (throwaway)</title>
+<style>
+  body { font: 16px system-ui; max-width: 560px; margin: 3rem auto; padding: 0 1rem; }
+  #talk { font-size: 1.2rem; padding: 1.2rem 2rem; border-radius: 999px; border: 0; background: #444; color: #fff;
+          touch-action: none; user-select: none; }
+  #talk.rec { background: #c0392b; }
+  #status { color: #666; margin: .8rem 0; }
+  h4 { margin: 1.2rem 0 .2rem; color: #666; font-weight: 500; }
+  p { margin: 0; min-height: 1.4em; }
+</style>
+<button id="talk">Hold to talk</button>
+<div id="status">connecting…</div>
+<h4>You said</h4><p id="you"></p>
+<h4>Reply</h4><p id="reply"></p>
+<script>
+const $ = (id) => document.getElementById(id);
+const btn = $("talk"), status = $("status");
+let ws, recorder, chunks = [], stream, holding = false;
+const queue = []; let player = null;   // clips waiting + the one playing
+
+function connect() {
+  ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  ws.binaryType = "blob";
+  ws.onopen = () => (status.textContent = "ready");
+  ws.onclose = () => { status.textContent = "disconnected, retrying…"; setTimeout(connect, 1000); };
+  ws.onmessage = (e) => {
+    if (e.data instanceof Blob) { queue.push(e.data); playNext(); return; }
+    const m = JSON.parse(e.data);
+    if (m.type === "transcript") $("you").textContent = m.text;
+    if (m.type === "delta") $("reply").textContent += m.text;
+    if (m.type === "done") status.textContent = "ready";
+    if (m.type === "error") status.textContent = m.message;
+  };
+}
+
+function playNext() {
+  if (player || !queue.length) return;
+  const url = URL.createObjectURL(queue.shift());
+  player = new Audio(url);
+  player.onended = () => { URL.revokeObjectURL(url); player = null; playNext(); };
+  player.play().catch(() => { player = null; status.textContent = "Tap the button once, then try again."; });
+}
+
+function stopPlayback() { queue.length = 0; if (player) { player.pause(); player = null; } }
+
+async function start() {
+  if (ws.readyState !== WebSocket.OPEN || recorder) return;
+  holding = true;
+  stopPlayback();
+  try { stream ??= await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch { status.textContent = "I can't reach the microphone. Allow it and try again."; return; }
+  if (!holding) return;                 // released while the permission prompt was open
+  chunks = [];
+  recorder = new MediaRecorder(stream);
+  recorder.ondataavailable = (e) => chunks.push(e.data);
+  recorder.onstop = () => {
+    const blob = new Blob(chunks, { type: recorder.mimeType });
+    recorder = null;
+    if (blob.size < 2000) { status.textContent = "Too short. Hold a bit longer."; return; }
+    $("you").textContent = ""; $("reply").textContent = "";
+    status.textContent = "thinking…";
+    ws.send(blob);                      // one utterance, sent on release
+  };
+  recorder.start();
+  btn.classList.add("rec"); status.textContent = "listening…";
+}
+
+function stop() {
+  holding = false;
+  btn.classList.remove("rec");
+  if (recorder?.state === "recording") recorder.stop();
+}
+
+btn.addEventListener("pointerdown", (e) => { btn.setPointerCapture(e.pointerId); start(); });
+btn.addEventListener("pointerup", stop);
+btn.addEventListener("pointercancel", stop);
+connect();
+</script>
