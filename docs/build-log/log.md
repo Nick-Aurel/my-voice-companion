@@ -12,3 +12,8 @@ Next: 1.5 fake brain
 Shipped: fake brain streams answers word by word, Stop button, chat title from first message, no double-send
 Broke: no reply showed at first because the agent's changes weren't kept yet; fixed by Keep All + hard refresh
 Next: 1.6 test + deploy to Vercel
+
+## 2026-12-17 · Step 1.6
+Shipped: live on Vercel, passes tests 1–4 on phone
+Broke: (anything) 
+Next: 1.7 checkpoint, then 1.5 spike

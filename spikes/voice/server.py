@@ -1,5 +1,6 @@
 """THROWAWAY voice spike. Not imported by product code.
 Run: uvicorn server:app --reload   (from spikes/voice/, then open http://localhost:8000)
+.env: GROQ_API_KEY, GEMINI_API_KEY, optional LLM_PROVIDER=gemini|groq, LLM_MODEL, STT_MODEL, TTS_MODEL, TTS_VOICE
 """
 import asyncio, csv, io, os, re, time, wave, json
 from pathlib import Path
@@ -15,10 +16,12 @@ GROQ_KEY, GEMINI_KEY = os.getenv("GROQ_API_KEY"), os.getenv("GEMINI_API_KEY")
 STT_MODEL = os.getenv("STT_MODEL", "whisper-large-v3-turbo")
 TTS_MODEL = os.getenv("TTS_MODEL", "canopylabs/orpheus-v1-english")
 TTS_VOICE = os.getenv("TTS_VOICE", "hannah")
-LLM_MODEL = os.getenv("LLM_MODEL", "gemini-3.5-flash-lite")
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "gemini").lower()  # gemini | groq
+LLM_MODEL = os.getenv("LLM_MODEL") or (
+    "gemini-3.5-flash-lite" if LLM_PROVIDER == "gemini" else "qwen/qwen3.8-27b"
+)
 SYSTEM = "You are a friendly voice companion. Answer in 2-3 short sentences. Plain text only, no lists or markdown."
 GROQ = "https://api.groq.com/openai/v1"
-GEMINI = f"https://generativelanguage.googleapis.com/v1beta/models/{LLM_MODEL}:streamGenerateContent?alt=sse"
 CSV_PATH = HERE / "timings.csv"
 COLS = ["sttMs", "firstTokenMs", "firstAudioMs", "responseMs", "interSentenceGapMs"]
 SENT_END = re.compile(r"(?<=[.!?])\s+")  # sentence end = punctuation then whitespace ("3.5" won't split)
@@ -37,17 +40,42 @@ async def stt(audio: bytes) -> str:
     return r.json()["text"].strip()
 
 
-async def brain(text: str):
+async def brain_gemini(text: str):
+    # thinkingLevel minimal: default/low thinking was ~4–10s silent before first text
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{LLM_MODEL}:streamGenerateContent?alt=sse"
     body = {"systemInstruction": {"parts": [{"text": SYSTEM}]},
             "contents": [{"role": "user", "parts": [{"text": text}]}],
-            "generationConfig": {"maxOutputTokens": 200}}
-    async with http.stream("POST", GEMINI, headers={"x-goog-api-key": GEMINI_KEY}, json=body) as r:
+            "generationConfig": {"maxOutputTokens": 200, "thinkingConfig": {"thinkingLevel": "minimal"}}}
+    async with http.stream("POST", url, headers={"x-goog-api-key": GEMINI_KEY}, json=body) as r:
         r.raise_for_status()
         async for line in r.aiter_lines():
             if line.startswith("data: "):
                 for part in json.loads(line[6:])["candidates"][0].get("content", {}).get("parts", []):
                     if part.get("text"):
                         yield part["text"]
+
+
+async def brain_groq(text: str):
+    # include_reasoning=false: gpt-oss otherwise streams reasoning before content
+    body = {"model": LLM_MODEL, "stream": True, "max_tokens": 200, "include_reasoning": False,
+            "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": text}]}
+    async with http.stream("POST", f"{GROQ}/chat/completions",
+                           headers={"Authorization": f"Bearer {GROQ_KEY}"}, json=body) as r:
+        r.raise_for_status()
+        async for line in r.aiter_lines():
+            if not line.startswith("data: ") or line.strip() == "data: [DONE]":
+                continue
+            delta = json.loads(line[6:])["choices"][0].get("delta", {})
+            if delta.get("content"):
+                yield delta["content"]
+
+
+def brain(text: str):
+    if LLM_PROVIDER == "groq":
+        return brain_groq(text)
+    if LLM_PROVIDER != "gemini":
+        raise ValueError(f"LLM_PROVIDER must be gemini or groq, got {LLM_PROVIDER!r}")
+    return brain_gemini(text)
 
 
 async def tts(text: str) -> tuple[bytes, int]:
@@ -102,7 +130,7 @@ async def run_turn(ws: WebSocket, audio: bytes):
         if new:
             w.writeheader()
         w.writerow(row)
-    print("turn", row)  # numbers only, never message content
+    print("turn", LLM_PROVIDER, row)  # numbers only, never message content
 
 
 @app.get("/")
