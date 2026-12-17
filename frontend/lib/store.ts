@@ -266,7 +266,7 @@ function settleStreamingMessages(chats: Chat[]): Chat[] {
       ...chat,
       messages: chat.messages.map((message) =>
         message.status === "streaming"
-          ? { ...message, status: "stopped" }
+          ? { ...message, status: "stopped" as const }
           : message,
       ),
     };
