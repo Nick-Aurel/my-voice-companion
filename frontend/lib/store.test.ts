@@ -111,6 +111,28 @@ describe("deleteChat", () => {
   });
 });
 
+describe("settings", () => {
+  it("updates answer mode, voice, speed, pause, and hold-to-talk", () => {
+    const store = useChatStore.getState();
+    store.setAnswerMode("voice");
+    store.setVoiceId("hannah");
+    store.setSpeakingSpeed(1.25);
+    store.setEndpointSilenceMs(1200);
+    store.setHoldToTalk(true);
+
+    expect(useChatStore.getState().settings).toMatchObject({
+      answerMode: "voice",
+      voiceId: "hannah",
+      speakingSpeed: 1.25,
+      endpointSilenceMs: 1200,
+      holdToTalk: true,
+    });
+
+    store.setVoiceId("not-a-voice");
+    expect(useChatStore.getState().settings.voiceId).toBe("hannah");
+  });
+});
+
 describe("addMessage", () => {
   it("appends a message to the given chat, including an interrupted heard reply", () => {
     const openId = useChatStore.getState().newChat();

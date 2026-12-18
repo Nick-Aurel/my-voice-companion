@@ -4,8 +4,11 @@ import { useEffect, useLayoutEffect, useState } from "react";
 import { hydrateChatStore, useChatStore } from "@/lib/store";
 import { Composer } from "./Composer";
 import { Conversation } from "./Conversation";
+import { SettingsPanel } from "./SettingsPanel";
 import { Sidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
+import { VoiceModeScreen } from "./VoiceModeScreen";
+import { VoiceSessionProvider } from "./VoiceSession";
 
 export function AppShell() {
   const theme = useChatStore((state) => state.settings.theme);
@@ -47,29 +50,33 @@ export function AppShell() {
     : "hidden h-full w-72 shrink-0 flex-col border-r border-line bg-sidebar md:flex";
 
   return (
-    <div className="flex h-full overflow-hidden bg-canvas text-ink">
-      {sidebarOpen ? (
-        <button
-          type="button"
-          className="fixed inset-0 z-30 bg-ink/40 md:hidden"
-          aria-label="Close menu"
-          onClick={() => setSidebarOpen(false)}
-        />
-      ) : null}
-      <aside id="chat-sidebar" className={sidebarClass}>
-        <Sidebar ready={ready} onDismiss={() => setSidebarOpen(false)} />
-      </aside>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <TopBar
-          ready={ready}
-          menuOpen={sidebarOpen}
-          onMenu={() => setSidebarOpen((open) => !open)}
-        />
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <Conversation ready={ready} />
-          <Composer ready={ready} />
-        </main>
+    <VoiceSessionProvider ready={ready}>
+      <div className="flex h-full overflow-hidden bg-canvas text-ink">
+        {sidebarOpen ? (
+          <button
+            type="button"
+            className="fixed inset-0 z-30 bg-ink/40 md:hidden"
+            aria-label="Close menu"
+            onClick={() => setSidebarOpen(false)}
+          />
+        ) : null}
+        <aside id="chat-sidebar" className={sidebarClass}>
+          <Sidebar ready={ready} onDismiss={() => setSidebarOpen(false)} />
+        </aside>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <TopBar
+            ready={ready}
+            menuOpen={sidebarOpen}
+            onMenu={() => setSidebarOpen((open) => !open)}
+          />
+          <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <Conversation ready={ready} />
+            <Composer ready={ready} />
+          </main>
+        </div>
+        <VoiceModeScreen ready={ready} />
+        <SettingsPanel ready={ready} />
       </div>
-    </div>
+    </VoiceSessionProvider>
   );
 }

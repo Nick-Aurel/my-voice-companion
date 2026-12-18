@@ -58,3 +58,8 @@ Shipped: voice mode decision (natural/browser/text); browserVoice Web Speech + s
 Broke: nothing
 Next: 2.8 voice screen + settings (hand-check 2.3–2.7 when free)
 
+## 2026-12-17 · Step 2.8
+Shipped: voice mode screen (status, live words, stop/mute, Natural/Browser badge); settings panel (answer mode, voice, speed, pause, hold-to-talk, privacy note); shared voice session; Playwright for settings persistence + voice text states + mock backend health
+Broke: nothing (deploy + 6.7 hand checks left to Nick)
+Next: deploy to Render/Vercel, run design 6.7 acceptance three times, then checkpoint 6.8 → docs/build-log/stage-2.md
+

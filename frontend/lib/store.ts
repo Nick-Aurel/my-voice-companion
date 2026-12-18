@@ -1,11 +1,13 @@
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import type {
+  AnswerMode,
   Chat,
   EndpointSilenceMs,
   Message,
   MessageStatus,
   Settings,
+  SpeakingSpeed,
   Theme,
 } from "./types";
 
@@ -18,9 +20,47 @@ export const DEFAULT_SETTINGS: Settings = {
   theme: "light",
   endpointSilenceMs: 800,
   holdToTalk: false,
+  answerMode: "both",
+  voiceId: "default",
+  speakingSpeed: 1,
 };
 
+export const VOICE_OPTIONS = [
+  { id: "default", label: "Default" },
+  { id: "hannah", label: "Hannah" },
+] as const;
+
+export const SPEAKING_SPEED_OPTIONS: readonly {
+  value: SpeakingSpeed;
+  label: string;
+}[] = [
+  { value: 0.75, label: "Slow" },
+  { value: 1, label: "Normal" },
+  { value: 1.25, label: "Fast" },
+];
+
+export const PAUSE_LENGTH_OPTIONS: readonly {
+  value: EndpointSilenceMs;
+  label: string;
+}[] = [
+  { value: 500, label: "Short" },
+  { value: 800, label: "Normal" },
+  { value: 1200, label: "Long" },
+];
+
+export const ANSWER_MODE_OPTIONS: readonly {
+  value: AnswerMode;
+  label: string;
+}[] = [
+  { value: "both", label: "Voice and text" },
+  { value: "voice", label: "Voice only" },
+  { value: "text", label: "Text only" },
+];
+
 const ENDPOINT_OPTIONS: readonly EndpointSilenceMs[] = [500, 800, 1200];
+const ANSWER_MODES: readonly AnswerMode[] = ["voice", "text", "both"];
+const SPEAKING_SPEEDS: readonly SpeakingSpeed[] = [0.75, 1, 1.25];
+const VOICE_IDS = new Set<string>(VOICE_OPTIONS.map((option) => option.id));
 
 export type NewMessage = {
   role: Message["role"];
@@ -58,6 +98,9 @@ export type ChatState = PersistedChatState & {
   setTheme: (theme: Theme) => void;
   setEndpointSilenceMs: (ms: EndpointSilenceMs) => void;
   setHoldToTalk: (holdToTalk: boolean) => void;
+  setAnswerMode: (answerMode: AnswerMode) => void;
+  setVoiceId: (voiceId: string) => void;
+  setSpeakingSpeed: (speakingSpeed: SpeakingSpeed) => void;
 };
 
 const MESSAGE_STATUSES: readonly MessageStatus[] = [
@@ -88,10 +131,34 @@ function readSettings(value: unknown): Settings | null {
     endpointSilenceMs = value.endpointSilenceMs as EndpointSilenceMs;
   }
 
+  let answerMode: AnswerMode = DEFAULT_SETTINGS.answerMode;
+  if (
+    typeof value.answerMode === "string" &&
+    ANSWER_MODES.includes(value.answerMode as AnswerMode)
+  ) {
+    answerMode = value.answerMode as AnswerMode;
+  }
+
+  let voiceId = DEFAULT_SETTINGS.voiceId;
+  if (typeof value.voiceId === "string" && VOICE_IDS.has(value.voiceId)) {
+    voiceId = value.voiceId;
+  }
+
+  let speakingSpeed: SpeakingSpeed = DEFAULT_SETTINGS.speakingSpeed;
+  if (
+    typeof value.speakingSpeed === "number" &&
+    SPEAKING_SPEEDS.includes(value.speakingSpeed as SpeakingSpeed)
+  ) {
+    speakingSpeed = value.speakingSpeed as SpeakingSpeed;
+  }
+
   return {
     theme: value.theme,
     endpointSilenceMs,
     holdToTalk: value.holdToTalk === true,
+    answerMode,
+    voiceId,
+    speakingSpeed,
   };
 }
 
@@ -470,6 +537,19 @@ export const useChatStore = create<ChatState>()(
 
       setHoldToTalk: (holdToTalk) => {
         set((state) => ({ settings: { ...state.settings, holdToTalk } }));
+      },
+
+      setAnswerMode: (answerMode) => {
+        set((state) => ({ settings: { ...state.settings, answerMode } }));
+      },
+
+      setVoiceId: (voiceId) => {
+        if (!VOICE_IDS.has(voiceId)) return;
+        set((state) => ({ settings: { ...state.settings, voiceId } }));
+      },
+
+      setSpeakingSpeed: (speakingSpeed) => {
+        set((state) => ({ settings: { ...state.settings, speakingSpeed } }));
       },
     }),
     {

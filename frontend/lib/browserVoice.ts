@@ -17,7 +17,7 @@ export type BrowserVoice = {
     onEnd?: () => void;
   }) => void;
   stopListening: () => void;
-  speak: (text: string, onEnd?: () => void) => void;
+  speak: (text: string, options?: { rate?: number; onEnd?: () => void }) => void;
   cancelSpeak: () => void;
 };
 
@@ -122,13 +122,18 @@ export function createBrowserVoice(): BrowserVoice {
       recognition = null;
     },
 
-    speak(text, onEnd) {
+    speak(text, options) {
+      const onEnd = options?.onEnd;
       if (typeof window === "undefined" || !window.speechSynthesis) {
         onEnd?.();
         return;
       }
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
+      const rate = options?.rate;
+      if (typeof rate === "number" && Number.isFinite(rate) && rate > 0) {
+        utterance.rate = Math.min(2, Math.max(0.5, rate));
+      }
       utterance.onend = () => onEnd?.();
       utterance.onerror = () => onEnd?.();
       window.speechSynthesis.speak(utterance);

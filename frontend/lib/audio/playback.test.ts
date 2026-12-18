@@ -67,6 +67,20 @@ describe("PlaybackQueue", () => {
     expect(sink.gain).toBe(1);
   });
 
+  it("mute silences gain and unmute restores duck or full", () => {
+    const sink = createRecordingSink();
+    const queue = new PlaybackQueue({ sink });
+    queue.setMuted(true);
+    expect(queue.isMuted()).toBe(true);
+    expect(sink.gain).toBe(0);
+    queue.duck();
+    expect(sink.gain).toBe(0);
+    queue.setMuted(false);
+    expect(sink.gain).toBe(DUCK_GAIN);
+    queue.restore();
+    expect(sink.gain).toBe(1);
+  });
+
   it("emits playback_progress started/ended per sentence", async () => {
     const sink = createRecordingSink();
     const progress: Array<{ sentenceId: number; event: string }> = [];

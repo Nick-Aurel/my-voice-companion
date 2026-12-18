@@ -56,6 +56,9 @@ export class PlaybackQueue {
   private stopped = false;
   private currentSentenceId: number | null = null;
   private gainValue = FULL_GAIN;
+  private muted = false;
+  /** Gain to restore when unmute (full or ducked). */
+  private unmutedGain = FULL_GAIN;
 
   constructor(options: PlaybackOptions = {}) {
     this.sampleRate = options.sampleRate ?? 24_000;
@@ -100,14 +103,34 @@ export class PlaybackQueue {
 
   /** Soft interrupt: fade to ~20% gain. */
   duck(): void {
+    this.unmutedGain = DUCK_GAIN;
+    if (this.muted) return;
     this.gainValue = DUCK_GAIN;
     this.sink?.setGain(DUCK_GAIN);
   }
 
   /** Restore full volume after a short non-interrupt. */
   restore(): void {
+    this.unmutedGain = FULL_GAIN;
+    if (this.muted) return;
     this.gainValue = FULL_GAIN;
     this.sink?.setGain(FULL_GAIN);
+  }
+
+  /** Silence output without emptying the queue. */
+  setMuted(muted: boolean): void {
+    this.muted = muted;
+    if (muted) {
+      this.gainValue = 0;
+      this.sink?.setGain(0);
+      return;
+    }
+    this.gainValue = this.unmutedGain;
+    this.sink?.setGain(this.unmutedGain);
+  }
+
+  isMuted(): boolean {
+    return this.muted;
   }
 
   /** Push a raw WebSocket binary frame. */

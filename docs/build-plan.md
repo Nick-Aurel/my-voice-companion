@@ -4,15 +4,15 @@
 
 ## TL;DR
 
-- **Phase 1 = Stage 1 (The Face).** Done except the checkpoint (1.7) and the test automation step (1.8).
-- **Stage 1.5 (The Spike)** is 80% done: median response ~2.2 s on Gemini, interruption works on headphones. Left: Groq comparison, speaker echo test, cold start, the five written answers.
-- **Phase 2 = Stage 2 (The Voice).** 8 steps. **Release 2a** (after 2.6) is already demo-able.
+- **Phase 1 = Stage 1 (The Face).** Done except the checkpoint (1.7). Playwright (1.8) is green.
+- **Stage 1.5 (The Spike)** is 80% done: median response ~2.2 s on Gemini, interruption works on headphones. Left: Groq comparison, speaker echo test, cold start, the five written answers (1.5.4).
+- **Phase 2 = Stage 2 (The Voice).** Steps 2.1–2.7 ✅. **2.8** code shipped; left: Render/Vercel deploy, design 6.7 hand checks ×3, checkpoint 6.8. **Release 2a** (after 2.6) is demo-able.
 - **Rule:** one step per Agent chat. Say only `Do step X.Y from @docs/build-plan.md`. The Agent runs the tests, you verify once after they're green, commit, move on.
 
 ```
-Setup ✅ ─► Stage 1 ✅ ─► 1.7 + 1.8 ─► Spike (finish) ─► 2.1 ─► 2.2 ─► 2.3 ─► 2.4 ─► 2.5 ─► 2.6 ─┬─► 2.7 ─► 2.8
+Setup ✅ ─► Stage 1 ✅ ─► 1.8 ✅ ─► 1.7 ─► Spike (finish 1.5.4) ─► 2.1 ✅ ─► … ─► 2.7 ✅ ─► 2.8 (deploy + hand checks)
                                                                                               │
-                                                                                     RELEASE 2a (demo-able)
+                                                                                     RELEASE 2a ✅ (demo-able)
 ```
 
 ---
@@ -40,7 +40,7 @@ Repo `my-voice-companion` on GitHub, `AGENTS.md`, `docs/design.md`, `docs/build-
 
 ---
 
-## Stage 1 · The Face ← PHASE 1
+## Stage 1 · The Face ← PHASE 1 ✅ (except 1.7)
 
 ### 1.1 Scaffold ✅
 `npx create-next-app@latest frontend` (TypeScript, ESLint, Tailwind, App Router, no `src/`), plus `zustand` and `vitest`.
@@ -60,20 +60,20 @@ Repo `my-voice-companion` on GitHub, `AGENTS.md`, `docs/design.md`, `docs/build-
 ### 1.6 Deploy ✅
 Live on Vercel (root directory `frontend`). Every `git push` to `main` redeploys.
 
-### 1.7 Checkpoint (15 min, not yet done)
+### 1.7 Checkpoint (15 min, not yet done) · ⬜
 Open a chat in **Ask mode** (it cannot edit files) and paste:
 > Ask me the Stage 1 checkpoint questions from @docs/design.md section 4.7 one at a time. Don't answer them for me. After each answer, tell me what I got right and what I missed.
 
 Write your own answers in `docs/build-log/stage-1.md`. Fine to do this while another Agent chat works.
 
-### 1.8 Automate the Stage 1 acceptance tests (one-time, ~20 min)
+### 1.8 Automate the Stage 1 acceptance tests ✅
 > Add Playwright to `frontend/` (`npm i -D @playwright/test`, `npx playwright install chromium`). Write `frontend/tests/e2e/stage1.spec.ts` covering @docs/design.md section 4.6 tests 1–4: create/switch/delete chats and they survive a reload; sending streams a fake answer and Stop marks it stopped; theme survives a reload; at a 390px viewport the sidebar is hidden behind a menu button. Add `"test:e2e": "playwright test"` to package.json and a `playwright.config.ts` that starts `npm run dev` automatically. Run until green and paste the output.
 
 **Hand check:** none. **Done when:** `npx playwright test` is green. From here on, every UI step reruns these, so Stage 2 can't silently break Stage 1. 🎉 **Phase 1 is done.**
 
 ---
 
-## Stage 1.5 · The Spike (finish it)
+## Stage 1.5 · The Spike (finish it) · build ✅ · 1.5.4 ⬜
 
 Throwaway code in `spikes/voice/`. Product code never imports it.
 
@@ -82,7 +82,7 @@ Built: hold-to-talk → Groq Whisper → Gemini (`gemini-3.5-flash-lite`, minima
 
 Known: Orpheus needs its terms accepted in the Groq console; it caps input at ~200 characters per request; `responseMs` is measured from audio arriving at the server (excludes upload). First 8 Gemini turns: median **~2.2 s**, Whisper 170–510 ms, Orpheus 400–970 ms, Gemini first token 330–2,900 ms.
 
-### 1.5.4 Measure (needs a place where you can talk)
+### 1.5.4 Measure (needs a place where you can talk) · ⬜
 1. **Groq brain:** set `LLM_PROVIDER=groq` in `spikes/voice/.env`, restart, 5 turns, compare the median `responseMs` to Gemini's.
 2. **Headphones:** 10 turns on the better brain → median `responseMs`.
 3. **Speakers:** unplug headphones, 10 answers **without talking** → count false interruptions; raise the threshold slider until zero. Note the threshold.
@@ -95,46 +95,46 @@ Known: Orpheus needs its terms accepted in the Groq console; it caps input at ~2
 
 ---
 
-## Stage 2 · The Voice (8 steps) ← PHASE 2
+## Stage 2 · The Voice (8 steps) ← PHASE 2 · 2.1–2.7 ✅ · 2.8 code ✅
 
 Mocks first, real providers at 2.5, so a broken key never blocks you. Each step: `Do step 2.x from @docs/build-plan.md`. The Agent must leave `pytest` / `vitest` / `playwright` green.
 
-### 2.1 Backend skeleton and state machine
+### 2.1 Backend skeleton and state machine ✅
 > Create `backend/` per @docs/design.md section 3.4 (FastAPI, Python 3.11+, `requirements.txt`, `app/main.py` with `/health`). Create `app/providers/base.py` with Ears, Brain and Mouth interfaces and `app/providers/mock.py` (mock brain streams a canned 3-sentence answer; mock mouth returns a short 24 kHz PCM tone per sentence). Create `app/session.py` with the state machine from section 6.4 (IDLE, LISTENING, THINKING, SPEAKING, DUCKED, ERROR), turn IDs, and `cancel_turn(turn_id)`. Pytest tests for every transition in the diagram, including DUCKED → SPEAKING and DUCKED → LISTENING. No WebSocket yet.
 
 **Hand check:** none. **Done when:** `pytest` green.
 
-### 2.2 Protocol, tickets, Origin check
+### 2.2 Protocol, tickets, Origin check ✅
 > Add `POST /api/session` (rate-limited per IP) returning a short-lived ticket, and WebSocket `/voice` that refuses handshakes without a valid ticket or from an origin not in `ALLOWED_ORIGINS` (@docs/design.md 6.5, 12.8). Implement the JSON messages from 6.5; `start_session` carries `protocolVersion: 1`. Wire session.py + mocks so a `client_transcript` message yields `state_change`, `assistant_text_delta`, `sentence`, `metrics`. Frontend `lib/voiceSocket.ts`: gets a ticket, connects, reconnects with backoff, exposes typed events; backend URL from `NEXT_PUBLIC_BACKEND_URL`. Tests: ticket required, bad origin refused, mock event sequence.
 
 **Hand check:** none. **Done when:** tests green, including a refused foreign-origin handshake.
 
-### 2.3 Mic capture and end-of-turn detection
+### 2.3 Mic capture and end-of-turn detection ✅
 > Create `frontend/lib/audio/capture.ts`: mic permission with a one-sentence explanation, AudioWorklet downsampling to 16 kHz mono PCM16, 20–100 ms binary chunks over voiceSocket, a level value for a meter. Create `lib/audio/vad.ts`: end of turn after `endpointSilenceMs` of silence (Short 500 / Normal 800 / Long 1200, default 800) or on release when hold-to-talk is on; use the Silero VAD package if the spike said so. Temporary talk button + level meter in the composer. Backend buffers audio per turn and runs mock ears on endpoint. Mic denied → one sentence, typing still works. Unit-test the silence timer with fake timestamps.
 
 **Hand check (2 min):** talk, pause, mock answer arrives; a mid-sentence pause under 800 ms does not end your turn.
 
-### 2.4 Playback queue
+### 2.4 Playback queue ✅
 > Implement binary downlink frames per @docs/design.md 6.5: fixed header (turn number, sentence ID, sequence) then PCM, after an `audio_format` event. Create `frontend/lib/audio/playback.ts`: ordered playback through a GainNode with a small jitter buffer, drops frames from cancelled or stale turns, empties instantly on stop/interrupt, exposes `duck()` (gain 0.2) and `restore()`, sends `playback_progress`. Unit-test frame ordering and stale-turn dropping.
 
 **Hand check (1 min):** mock tones play in order; Stop silences them instantly.
 
-### 2.5 Real ears and mouth (Groq)
+### 2.5 Real ears and mouth (Groq) ✅
 > Add `app/providers/groq.py` (Whisper ears, Orpheus mouth; model IDs from env; split any mouth request over ~200 characters), `app/chunker.py` (tokens → sentences, careful with abbreviations and numbers; first sentence alone, the rest batched per 3.6.1), and `app/quotas.py` (per-provider daily counters, `NATURAL_VOICE_DAILY_POOL` + `NATURAL_VOICE_OWNER_RESERVE`). Orpheus returns WAV: read its sample rate, send `audio_format`, strip the header, send PCM frames. Provider order from env; mock when a key is missing. Tests for the chunker, the 200-char splitter and the quota pool.
 
 **Hand check (2 min, uses quota):** hear a real voice; `metrics` shows sttMs, firstAudioMs, responseMs.
 
-### 2.6 Interruption and heard-only history
+### 2.6 Interruption and heard-only history ✅
 > Implement fade-then-confirm from @docs/design.md 6.3 item 2: while SPEAKING, detected speech calls `playback.duck()` → DUCKED; ≥250 ms above a raised threshold sends `interrupt`, the server cancels the turn everywhere (brain stream, mouth queue, playback) → LISTENING; shorter speech restores volume. Empty transcript after interrupt → "Didn't catch that.", no resume. Save the cancelled assistant message with status `"interrupted"` and `heardText` = only sentences whose playback started. Show the cut-off in the chat. Tests: DUCKED timing, heardText contains only started sentences, server cancel stops the mock stream.
 
 **Hand check (3 min, headphones):** interrupt mid-answer → stops with no leftover audio; a short cough fades but doesn't cancel; the saved message shows only what you heard. ✅ **Release 2a:** push, record a 30-second clip.
 
-### 2.7 Browser voice mode and fallbacks
+### 2.7 Browser voice mode and fallbacks ✅
 > Add browser voice mode per @docs/design.md 3.3 and 6.3: `frontend/lib/browserVoice.ts` with Web Speech recognition (sends `client_transcript`) and `speechSynthesis` (speaks `speak_text`; interrupt calls `speechSynthesis.cancel()`). The server picks the mode and sends `voice_mode` with a plain reason; it switches to browser mode when the natural-voice pool is empty. `start_session` reports `clientVoiceCapabilities`. Firefox gets one sentence and the typing path. Add a dev-only switch to simulate an empty pool. Test the mode decision in pytest.
 
 **Hand check (2 min):** simulate an empty pool → plain notice, browser voice speaks; open in Firefox → typing path.
 
-### 2.8 Voice screen, settings, deploy, prove it
+### 2.8 Voice screen, settings, deploy, prove it · code ✅ · deploy/hand checks ⬜
 > Build the voice mode screen and settings from @docs/design.md 6.2: big talk button, status line (Listening / Thinking / Speaking: talk to interrupt), live words where supported, stop and mute, Natural voice / Browser voice badge, plain notices. Settings: answer mode, voice, speaking speed, pause length (Short/Normal/Long), hold-to-talk. Privacy note about browser speech and free-tier providers. Extend the Playwright suite to cover settings persistence and the voice screen's text states using the mock backend.
 
 Then you:

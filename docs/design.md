@@ -103,9 +103,9 @@ Each stage adds one product layer, teaches one system-design layer, ships to the
 
 | Stage | Plain name (technical name) | User-visible result | System-design lesson |
 |---|---|---|---|
-| 1 | The Face (UI) | A calm chat app with sidebar, composer, fake streaming answers, live on Vercel | Components, state ownership, on-device persistence |
-| 1.5 | The Spike (walking skeleton) | A rough page proving talk → answer → interrupt works, with real numbers | Measuring before building; killing bad assumptions early |
-| 2 | The Voice (audio pipeline) | Talk, hear answers, interrupt by speaking, browser-voice fallback | Streaming audio, turn-taking, cancellation, echo, client/server split |
+| 1 ✅ | The Face (UI) | A calm chat app with sidebar, composer, fake streaming answers, live on Vercel | Components, state ownership, on-device persistence |
+| 1.5 · 80% | The Spike (walking skeleton) | A rough page proving talk → answer → interrupt works, with real numbers | Measuring before building; killing bad assumptions early |
+| 2 · code ✅ | The Voice (audio pipeline) | Talk, hear answers, interrupt by speaking, browser-voice fallback | Streaming audio, turn-taking, cancellation, echo, client/server split |
 | 3 | The Mind (backend + LLM) | Real answers, streamed and spoken, with conversation memory | APIs, streaming, quotas, fallback chains, cost and privacy |
 | 4 | The Memory (stored data) | Editable long-term memory across chats | Data modeling, retrieval, user control of data |
 | 5 | The Toolbox (tools) | Goals, in-app reminders, file questions, side-panel creations | Tool use, validation, retrieval over documents |
@@ -116,7 +116,7 @@ Each stage adds one product layer, teaches one system-design layer, ships to the
 
 ```mermaid
 flowchart LR
-  S1[1 Face] --> S15[1.5 Spike] --> S2[2 Voice] --> S3[3 Mind]
+  S1[1 Face ✅] --> S15[1.5 Spike 80%] --> S2[2 Voice code ✅] --> S3[3 Mind]
   S3 --> MLP((Minimum lovable product))
   S3 -.optional.-> S4[4 Memory] -.-> S5[5 Toolbox] -.-> S6[6 Companion]
   S3 -.later.-> S7[7 App: downloadable]
@@ -297,7 +297,7 @@ gantt
 
 ---
 
-## 4. Stage 1: The Face (thin UI, 1 session)
+## 4. Stage 1: The Face (thin UI, 1 session) ✅
 
 ### 4.1 Goal
 A calm chat app with the author's own name and branding, fake streaming answers, and a public Vercel link. No model, no microphone, no backend. Deliberately thin: polish waits until the voice path is proven.
@@ -340,18 +340,18 @@ Persistence: chats and settings saved to browser storage after every change.
 Empty send is impossible by disabled state. Double-send while thinking is prevented; typing the next thought is allowed. Corrupt saved data falls back to a fresh state with a plain notice, never a blank screen.
 
 ### 4.6 Acceptance tests
-1. New, switch, delete chat work and survive refresh.
-2. Sending streams a fake answer; stop works mid-stream.
-3. Theme persists.
-4. Phone-width layout works with hidden sidebar.
-5. Public Vercel link passes tests 1–4 on a phone.
+1. ✅ New, switch, delete chat work and survive refresh.
+2. ✅ Sending streams a fake answer; stop works mid-stream.
+3. ✅ Theme persists.
+4. ✅ Phone-width layout works with hidden sidebar.
+5. ✅ Public Vercel link passes tests 1–4 on a phone.
 
-### 4.7 Checkpoint
+### 4.7 Checkpoint · ⬜
 Draw the screen as boxes, label what each owns, explain where state lives, walk through press-send step by step, and explain why the fake brain exists and what replaces it.
 
 ---
 
-## 5. Stage 1.5: The Spike (voice walking skeleton, 1–2 sessions, new in v1.2)
+## 5. Stage 1.5: The Spike (voice walking skeleton, 1–2 sessions, new in v1.2) · build ✅ · measure ⬜
 
 ### 5.1 Goal
 Prove the riskiest assumptions with real numbers before building the real voice stage. Throwaway code is allowed; it lives in `spikes/voice/` and is never imported by product code.
@@ -359,7 +359,7 @@ Prove the riskiest assumptions with real numbers before building the real voice 
 ### 5.2 What to build
 One rough page with one button: mic → backend → Groq Whisper → Gemini → Groq Orpheus → playback, with interruption by speaking. A minimal FastAPI WebSocket is enough. Log timings per turn.
 
-### 5.3 Questions the spike must answer (written in the build log)
+### 5.3 Questions the spike must answer (written in the build log) · ⬜
 1. **Response time:** median over 10 turns on headphones. Is under 2 s realistic?
 2. **Echo:** on laptop speakers, does the companion's own voice trigger interruption? At what volume threshold and sustain time does it stop?
 3. **Cost per turn:** actual requests per provider per turn, and the inter-sentence gap with first-sentence-then-rest batching.
@@ -375,7 +375,7 @@ Present the five numbers and say what each one changes in the plan.
 
 ---
 
-## 6. Stage 2: The Voice (audio pipeline, 6–10 sessions)
+## 6. Stage 2: The Voice (audio pipeline, 6–10 sessions) · code ✅ · deploy/hand checks ⬜
 
 ### 6.1 Goal
 A real voice conversation loop on top of the Stage 1 face: talk, see your words, hear the answer, interrupt by speaking, with an honest fallback to browser voice. Answers may still be simple (mock or a fixed brain). Proving the voice path is the point.
@@ -460,7 +460,7 @@ Plus binary audio frames. Each frame starts with a small fixed header (turn numb
 ### 6.6 Free-tier and privacy rules
 Count requests per provider per day; warn before limits; spend the natural-voice pool per 3.6.1. Short spoken answers by design. No recordings stored: audio is processed and discarded, only transcript text remains. Browser speech recognition may send audio to the browser vendor; the privacy note says so.
 
-### 6.7 Acceptance tests
+### 6.7 Acceptance tests · ⬜ (hand checks pending after deploy)
 1. Three spoken turns in a row with no keyboard (natural mode and browser voice mode).
 2. Interruption by speaking works every time with zero leftover audio.
 3. **On laptop speakers, the companion's own voice does not trigger interruption across 10 answers.**
@@ -469,10 +469,10 @@ Count requests per provider per day; warn before limits; spend the natural-voice
 6. Pause length setting and hold-to-talk are respected.
 7. Simulated natural-voice exhaustion switches to browser voice with a plain notice.
 8. Mic permission denied, or Firefox (no recognition), gives a one-sentence explanation and a typing path.
-9. A WebSocket from a non-allowed origin is refused.
+9. ✅ A WebSocket from a non-allowed origin is refused. *(covered by automated tests in 2.2)*
 10. Screen recording captures one full turn plus one interruption.
 
-### 6.8 Checkpoint
+### 6.8 Checkpoint · ⬜
 Trace one spoken sentence end to end naming every stop; explain turn IDs, fading and cancellation; explain why only heard text is stored; explain where browser voice runs and why; explain free limits and where keys live.
 
 ---
@@ -717,9 +717,9 @@ Full keyboard operation, visible focus, text for everything spoken, captions in 
 ## 16. Execution plan for the engineer
 Work in stage order. Do not start a stage until the previous stage's acceptance tests pass on the public link and its checkpoint is written in the build log.
 
-1. **Stage 1 (1 session):** scaffold Next.js, shell, sidebar, conversation, composer, fake brain, on-device persistence, deploy, test on phone.
-2. **Stage 1.5 (1–2 sessions):** throwaway voice spike on Render; answer the five questions; adjust Stage 2 if needed.
-3. **Stage 2 (6–10 sessions):** turn manager and mocks first; mic capture, VAD with fade-then-confirm; playback queue with progress; Groq ears and mouth with batching; browser voice mode; session tickets and Origin checks; interruption, echo and heard-text tests; wire the public frontend.
+1. **Stage 1 (1 session):** ✅ scaffold Next.js, shell, sidebar, conversation, composer, fake brain, on-device persistence, deploy, test on phone. *(checkpoint 4.7 still open)*
+2. **Stage 1.5 (1–2 sessions):** · build ✅ · measure ⬜ throwaway voice spike; answer the five questions; adjust Stage 2 if needed.
+3. **Stage 2 (6–10 sessions):** · code ✅ · deploy/hand checks ⬜ turn manager and mocks; mic capture, VAD with fade-then-confirm; playback queue; Groq ears and mouth; browser voice mode; tickets and Origin checks; interruption and heard-text; voice screen + settings.
 4. **Stage 3 (2–3 sessions):** Gemini brain, fallback chain, chunker into the mouth, heard-text history, trimming, quota counters, metrics and README numbers. **Decide the cold-start fix before sharing the link.**
 5. **Stages 4–6 (optional):** memory; then tools; then accounts, connections, scheduler, feed, kill switches.
 6. **Stage 7 (later):** installable web app (manifest, service worker, install test on phone); app-store builds only when real users ask for them.

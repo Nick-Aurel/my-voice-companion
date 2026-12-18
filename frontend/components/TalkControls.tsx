@@ -1,16 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
 import { MIC_PERMISSION_EXPLAIN } from "@/lib/audio/capture";
 import { useChatStore } from "@/lib/store";
-import { createVoiceTalk } from "@/lib/voiceTalk";
-import {
-  applyVoiceEvent,
-  markVoiceInterrupted,
-  noteSentenceStarted,
-  resetVoiceTurnUi,
-} from "@/lib/voiceTurnUi";
+import { useVoiceUiStore } from "@/lib/voiceUi";
 import { MicIcon } from "./icons";
+import { useVoiceSession } from "./VoiceSession";
 
 const focusRing =
   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent focus-visible:outline-solid";
@@ -19,66 +13,18 @@ type TalkControlsProps = {
   ready: boolean;
 };
 
-/**
- * Temporary talk button + level meter for step 2.3.
- * Full voice screen arrives in 2.8.
- */
+/** Composer mic: same session as the full voice mode screen. */
 export function TalkControls({ ready }: TalkControlsProps) {
-  const endpointSilenceMs = useChatStore(
-    (state) => state.settings.endpointSilenceMs,
-  );
   const holdToTalk = useChatStore((state) => state.settings.holdToTalk);
-  const [listening, setListening] = useState(false);
-  const [level, setLevel] = useState(0);
-  const [notice, setNotice] = useState<string | null>(null);
-  const talkRef = useRef<ReturnType<typeof createVoiceTalk> | null>(null);
-
-  useEffect(() => {
-    const controller = createVoiceTalk({
-      endpointSilenceMs,
-      holdToTalk,
-      onLevel: setLevel,
-      onListeningChange: (next) => {
-        setListening(next);
-        if (!next) setLevel(0);
-      },
-      onNotice: setNotice,
-      onError: setNotice,
-      onServerEvent: applyVoiceEvent,
-      onSentenceStarted: noteSentenceStarted,
-      onInterrupted: () => {
-        markVoiceInterrupted();
-      },
-    });
-    talkRef.current = controller;
-    return () => {
-      controller.disconnect();
-      talkRef.current = null;
-      resetVoiceTurnUi();
-    };
-  }, [endpointSilenceMs, holdToTalk]);
-
-  async function start() {
-    if (!ready || !talkRef.current || listening) return;
-    setNotice(null);
-    try {
-      await talkRef.current.startTalking();
-    } catch {
-      // Capture already reported a one-sentence error.
-    }
-  }
-
-  function stop() {
-    talkRef.current?.stopTalking();
-  }
+  const notice = useVoiceUiStore((state) => state.notice);
+  const { listening, level, start, stop } = useVoiceSession();
+  const meterWidth = `${Math.min(100, Math.round(level * 200))}%`;
 
   async function onClick() {
     if (holdToTalk) return;
     if (listening) stop();
     else await start();
   }
-
-  const meterWidth = `${Math.min(100, Math.round(level * 200))}%`;
 
   return (
     <div className="flex flex-col items-center gap-1">

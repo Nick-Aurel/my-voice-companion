@@ -36,11 +36,20 @@ export type Theme = "light" | "dark";
 /** Pause length before end-of-turn: Short 500 / Normal 800 / Long 1200. */
 export type EndpointSilenceMs = 500 | 800 | 1200;
 
+/** How answers are delivered. UI "both" maps to protocol "voice+text". */
+export type AnswerMode = "voice" | "text" | "both";
+
+/** Speaking rate sent to the server and used by browser speechSynthesis. */
+export type SpeakingSpeed = 0.75 | 1 | 1.25;
+
 export type Settings = {
   theme: Theme;
   /** Silence before the turn ends (ms). Default 800. */
   endpointSilenceMs: EndpointSilenceMs;
   /** When true, the turn ends on button release instead of silence. */
   holdToTalk: boolean;
-  // Stage 2 later: answerMode, voiceId, speakingSpeed.
+  answerMode: AnswerMode;
+  /** Mouth voice id (e.g. default / hannah). */
+  voiceId: string;
+  speakingSpeed: SpeakingSpeed;
 };

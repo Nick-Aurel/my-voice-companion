@@ -1,7 +1,14 @@
 "use client";
 
 import { useChatStore } from "@/lib/store";
-import { MenuIcon, MoonIcon, SunIcon } from "./icons";
+import { useVoiceUiStore } from "@/lib/voiceUi";
+import {
+  MenuIcon,
+  MoonIcon,
+  SettingsIcon,
+  SunIcon,
+  VoiceMark,
+} from "./icons";
 
 const focusRing =
   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent focus-visible:outline-solid";
@@ -19,6 +26,8 @@ export function TopBar({ ready, menuOpen, onMenu }: TopBarProps) {
   });
   const theme = useChatStore((state) => state.settings.theme);
   const setTheme = useChatStore((state) => state.setTheme);
+  const setVoiceScreenOpen = useVoiceUiStore((state) => state.setVoiceScreenOpen);
+  const setSettingsOpen = useVoiceUiStore((state) => state.setSettingsOpen);
   const dark = theme === "dark";
 
   function toggleTheme() {
@@ -41,6 +50,30 @@ export function TopBar({ ready, menuOpen, onMenu }: TopBarProps) {
       <h1 className="min-w-0 flex-1 truncate text-base font-semibold tracking-tight">
         {ready ? title : "My Voice Companion"}
       </h1>
+      <button
+        type="button"
+        disabled={!ready}
+        aria-label="Open voice mode"
+        onClick={() => {
+          if (!ready) return;
+          setVoiceScreenOpen(true);
+        }}
+        className={`grid size-9 place-items-center rounded-full border border-line bg-canvas text-ink hover:bg-sidebar disabled:opacity-50 ${focusRing}`}
+      >
+        <VoiceMark className="size-4" />
+      </button>
+      <button
+        type="button"
+        disabled={!ready}
+        aria-label="Open settings"
+        onClick={() => {
+          if (!ready) return;
+          setSettingsOpen(true);
+        }}
+        className={`grid size-9 place-items-center rounded-full border border-line bg-canvas text-ink hover:bg-sidebar disabled:opacity-50 ${focusRing}`}
+      >
+        <SettingsIcon className="size-4" />
+      </button>
       <button
         type="button"
         onClick={toggleTheme}
